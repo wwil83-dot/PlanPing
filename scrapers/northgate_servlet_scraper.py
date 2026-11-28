@@ -333,6 +333,14 @@ async def geocode(postcodes: list[str]) -> dict:
 # ---------------------------------------------------------------------------
 # NorthgateServletPortal — one per council
 # ---------------------------------------------------------------------------
+class SearchFailed(Exception):
+    """A search did not really run (page would not load, server 500, button missing). NOT the same as zero results."""
+
+
+class SiteUnreachable(SearchFailed):
+    """The search page itself will not load: the whole site is down, so do not retry or split."""
+
+
 class NorthgateServletPortal:
     def __init__(self, council_name: str, base_url: str, date_field: str, db_council_id: int):
         self.council_name = council_name
@@ -388,9 +396,8 @@ class NorthgateServletPortal:
             except PlaywrightTimeout:
                 pass
         except Exception as e:
-            self._log(f"⚠ Could not load search page: {e}")
             await context.close()
-            return []
+            raise SiteUnreachable(f"could not load search page: {str(e)[:80]}")
 
         await self._dismiss_overlay(page)
 
@@ -400,8 +407,8 @@ class NorthgateServletPortal:
         ok_from = await self._fill_date_field(page, f"{self.date_field}From", date_from_str)
         ok_to = await self._fill_date_field(page, f"{self.date_field}To", date_to_str)
         if not (ok_from and ok_to):
-            self._log(f"⚠ Could not fill both {self.date_field} fields — "
-                      f"search may return unexpected results")
+            await context.close()
+            raise SearchFailed(f"could not fill both {self.date_field} fields (search page did not load properly)")
 
         try:
             btn = page.get_by_role("button", name=re.compile(r"^search$", re.I))
@@ -411,9 +418,8 @@ class NorthgateServletPortal:
                 submit_input = page.locator("input[type='submit']").first
                 await submit_input.click()
         except Exception as e:
-            self._log(f"⚠ Could not click search button: {e}")
             await context.close()
-            return []
+            raise SearchFailed(f"could not click search button: {str(e)[:60]}")
 
         try:
             await page.wait_for_load_state("networkidle", timeout=20_000)
@@ -425,6 +431,8 @@ class NorthgateServletPortal:
         await context.close()
 
         html_lower = html.lower()
+        if "internal server error" in html_lower[:1500] or "<title>50" in html_lower[:500]:
+            raise SearchFailed("council server returned a 500 error")
         if "did not return any results" in html_lower or "refine your query" in html_lower:
             self._log(f"0 results ({date_from_str} to {date_to_str}, real empty "
                       f"response from the site, not an error)")
@@ -441,12 +449,35 @@ class NorthgateServletPortal:
         also has no date column in its results, so those rows can only be dated from a single-day search."""
         today = date.today()
         found: dict[str, dict] = {}
+        failed: list[date] = []
+        down: list[bool] = []
 
         async def collect(start: date, end: date):
             if should_stop():
                 self._log("⚠ Time budget reached while splitting the search, stopping")
                 return
-            apps = await self._search_window(browser, start, end)
+            if down:
+                return
+            apps = None
+            for attempt in range(3):
+                try:
+                    apps = await self._search_window(browser, start, end)
+                    break
+                except SiteUnreachable as e:
+                    self._log(f"⚠ {e}: site looks down, skipping this council for this run")
+                    down.append(True)
+                    return
+                except SearchFailed as e:
+                    self._log(f"⚠ {start}..{end}: {e} (try {attempt + 1} of 3)")
+                    await asyncio.sleep(10 * (attempt + 1))
+            if apps is None:
+                if start < end:                        # a smaller window can succeed where a big one fails
+                    mid = start + (end - start) // 2
+                    await collect(start, mid)
+                    await collect(mid + timedelta(days=1), end)
+                else:
+                    failed.append(start)
+                return
             if not apps:
                 return
             undated = any(not a.get("submitted_date") for a in apps)
@@ -463,6 +494,11 @@ class NorthgateServletPortal:
                 self._log(f"⚠ {start} still returned {len(apps)} (the cap) in a single day: some may be missing")
 
         await collect(today - timedelta(days=days_back), today)
+        if failed:
+            self._log(f"⚠ {len(failed)} day(s) could not be searched and are missing from this run: "
+                      f"{', '.join(d.isoformat() for d in sorted(failed))}")
+        if down:
+            return []
         self._log(f"Search finished: {len(found)} applications, {sum(1 for a in found.values() if a.get('submitted_date'))} dated")
         return list(found.values())
 
