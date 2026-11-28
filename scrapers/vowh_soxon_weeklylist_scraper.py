@@ -271,7 +271,7 @@ async def _click_disclaimer_if_present(page, council_name: str) -> None:
     _log(council_name, "⚠ Could not click through disclaimer with any known selector")
 
 
-async def curl_fallback(council_name: str, base_url: str) -> list[dict]:
+async def _curl_try(council_name: str, base_url: str, proxy: Optional[str]) -> Optional[list[dict]]:
     """Cloudflare blocks Playwright's browser on this platform ('Sorry, you have been blocked', 2026-11-28).
     The Chrome-impersonating HTTP client passes where the browser does (as for Dumfries), so try that:
     read the Weekly List page, find the CSV links, download the newest few weeks and parse them."""
@@ -283,17 +283,17 @@ async def curl_fallback(council_name: str, base_url: str) -> list[dict]:
     url = f"{base_url}/Planning/WeeklyList"
     apps: list[dict] = []
     seen: set[str] = set()
-    async with AsyncSession(impersonate="chrome") as sess:
+    async with AsyncSession(impersonate="chrome", proxies={"http": proxy, "https": proxy} if proxy else None) as sess:
         try:
             r = await sess.get(url, timeout=60)
         except Exception as e:
             _log(council_name, f"⚠ curl_cffi could not load the Weekly List: {type(e).__name__}: {str(e)[:100]}")
-            return []
+            return None
         html = r.text
         title = re.search(r"<title>(.*?)</title>", html, re.S | re.I)
         _log(council_name, f"curl_cffi: HTTP {r.status_code}, title={title.group(1).strip()[:60] if title else None!r}, {len(html)} bytes")
         if r.status_code != 200 or "you have been blocked" in html.lower():
-            return []
+            return None
         i = html.find("CSV")
         _log(council_name, f"curl_cffi: first CSV control HTML: {html[max(0, i - 300): i + 300]!r}")
         hrefs = []
@@ -318,6 +318,20 @@ async def curl_fallback(council_name: str, base_url: str) -> list[dict]:
                     new += 1
             _log(council_name, f"curl_cffi week {h[-40:]!r}: HTTP {rr.status_code}, {new} new (total {len(apps)})")
     return apps
+
+
+async def curl_fallback(council_name: str, base_url: str) -> list[dict]:
+    """Try the direct address first, then each proxy in HTTP_PROXY_URLS, until the site lets one through."""
+    proxies = [x.strip() for x in os.environ.get("HTTP_PROXY_URLS", "").split(",") if x.strip()]
+    _log(council_name, f"curl_cffi: trying direct, then {len(proxies)} proxies")
+    for n, px in enumerate([None] + proxies):
+        if n:
+            _log(council_name, f"curl_cffi: trying proxy {n} of {len(proxies)}")
+        res = await _curl_try(council_name, base_url, px)
+        if res is not None:
+            return res
+    _log(council_name, "⚠ every address was blocked: this council cannot be read from here")
+    return []
 
 
 async def scrape_council(browser, council_name: str, base_url: str) -> list[dict]:
