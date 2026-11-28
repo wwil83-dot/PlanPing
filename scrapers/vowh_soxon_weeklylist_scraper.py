@@ -299,6 +299,13 @@ async def scrape_council(browser, council_name: str, base_url: str) -> list[dict
         await context.close()
         return []
 
+    # 2026-11-28: the week rows may be drawn by JavaScript after the page opens; give them time to appear.
+    try:
+        await page.wait_for_function(
+            "() => /CSV/.test(document.body.innerText) && /\\d{1,2}\\s+[A-Za-z]+\\s+to\\s+\\d{1,2}\\s+[A-Za-z]+/.test(document.body.innerText)",
+            timeout=25_000)
+    except PlaywrightTimeout:
+        _log(council_name, "⚠ no 'CSV' + week label text appeared within 25s")
     csv_buttons = await page.locator("button.getWeeklyListCSV").all()
     _log(council_name, f"Real getWeeklyListCSV buttons found: {len(csv_buttons)}")
 
@@ -320,16 +327,25 @@ async def scrape_council(browser, council_name: str, base_url: str) -> list[dict
     if not csv_buttons:
         import re as _re
         today = date.today()
-        label_re = _re.compile(r"^\s*(\d{1,2})\s+([A-Za-z]+)\s+to\s+\d{1,2}\s+[A-Za-z]+\s*$")
-        labels = page.get_by_text(_re.compile(r"^\s*\d{1,2}\s+[A-Za-z]+\s+to\s+\d{1,2}\s+[A-Za-z]+\s*$"))
+        label_re = _re.compile(r"(\d{1,2})\s+([A-Za-z]+)\s+to\s+\d{1,2}\s+[A-Za-z]+")
+        labels = page.get_by_text(_re.compile(r"\d{1,2}\s+[A-Za-z]+\s+to\s+\d{1,2}\s+[A-Za-z]+"))
         n_labels = await labels.count()
         _log(council_name, f"Fallback: {n_labels} week rows found by label")
+        if n_labels == 0:
+            try:
+                title = await page.title()
+                body = " ".join((await page.locator("body").inner_text()).split())
+                _log(council_name, f"PAGE DIAGNOSTIC url={page.url!r} title={title!r} body starts: {body[:500]!r}")
+                links = await page.evaluate("() => Array.from(document.querySelectorAll('a,button')).map(e => (e.tagName + ' ' + (e.getAttribute('href')||'') + ' ' + (e.className||'') + ' ' + (e.innerText||'').trim().slice(0,30))).filter(t => /csv|weekly/i.test(t)).slice(0,8)")
+                _log(council_name, f"PAGE DIAGNOSTIC csv/weekly controls: {links!r}")
+            except Exception as e:
+                _log(council_name, f"PAGE DIAGNOSTIC failed: {e}")
         shown = False
         for i in range(n_labels):
             lab = labels.nth(i)
             try:
                 txt = (await lab.inner_text()).strip()
-                m = label_re.match(txt)
+                m = label_re.search(txt)
                 if not m:
                     continue
                 start = datetime.strptime(f"{m.group(1)} {m.group(2)} {today.year}", "%d %B %Y").date()
