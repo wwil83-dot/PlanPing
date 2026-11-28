@@ -379,6 +379,26 @@ async def _curl_try(council_name: str, base_url: str, proxy: Optional[str]) -> O
                 _log(council_name, f"after disclaimer: HTTP {r.status_code}, title={title.group(1).strip()[:60] if title else None!r}, {len(html)} bytes")
         i = html.find("CSV")
         _log(council_name, f"curl_cffi: first CSV control HTML: {html[max(0, i - 300): i + 300]!r}")
+        # The CSV control is a <button> driven by JavaScript. Show the whole button and the scripts that handle it,
+        # so the real download request can be copied (2026-11-28).
+        bm = re.search(r"<button[^>]*weekly-list-csv[^>]*>", html, re.I | re.S)
+        if bm:
+            _log(council_name, f"CSV button tag: {' '.join(bm.group(0).split())[:900]!r}")
+        for n, sm in enumerate(re.finditer(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S | re.I)):
+            body = sm.group(1)
+            if re.search(r"csv|weekly", body, re.I):
+                j = re.search(r"csv|weekly", body, re.I).start()
+                _log(council_name, f"inline script {n} near csv/weekly: {' '.join(body[max(0, j - 300): j + 900].split())!r}")
+        srcs = [x for x in re.findall(r"""<script[^>]*\bsrc=["']([^"']+)["']""", html, re.I) if not re.search(r"jquery|bootstrap|cdn\.|googleapis|cloudflare", x, re.I)]
+        _log(council_name, f"site scripts: {srcs[:8]!r}")
+        for src in srcs[:6]:
+            try:
+                sr = await sess.get(urljoin(url, src), timeout=60)
+            except Exception as e:
+                continue
+            for mm in list(re.finditer(r"csv|weekly", sr.text, re.I))[:2]:
+                j = mm.start()
+                _log(council_name, f"script {src[-40:]} near {mm.group(0)!r}: {' '.join(sr.text[max(0, j - 300): j + 700].split())!r}")
         hrefs = []
         for m in re.finditer(r"""href=["']([^"']*csv[^"']*)["']""", html, re.I):
             h = m.group(1).replace("&amp;", "&")
