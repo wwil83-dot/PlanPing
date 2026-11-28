@@ -434,7 +434,7 @@ async def _curl_try(council_name: str, base_url: str, proxy: Optional[str]) -> O
         failures = 0
         for d in dates:
             hdr = {"X-Requested-With": "XMLHttpRequest", "Referer": url, "Accept": "*/*"}
-            data = {"date": d}
+            data = {"fromDate": d}      # the page script: $.post(url, { fromDate: date })
             if token:
                 data["__RequestVerificationToken"] = token
                 hdr["RequestVerificationToken"] = token
