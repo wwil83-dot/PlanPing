@@ -271,6 +271,79 @@ async def _click_disclaimer_if_present(page, council_name: str) -> None:
     _log(council_name, "⚠ Could not click through disclaimer with any known selector")
 
 
+from html.parser import HTMLParser
+from urllib.parse import urljoin
+
+
+class _FormGrab(HTMLParser):
+    """Collects every <form> (action, method, named inputs, buttons) and every link, so a disclaimer can be accepted over plain HTTP."""
+    def __init__(self):
+        super().__init__()
+        self.forms, self.links, self._f, self._btn = [], [], None, None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "form":
+            self._f = {"action": a.get("action") or "", "method": (a.get("method") or "get").lower(), "fields": [], "buttons": []}
+            self.forms.append(self._f)
+        elif tag == "input" and self._f is not None:
+            t = (a.get("type") or "text").lower()
+            if t in ("submit", "button"):
+                self._f["buttons"].append({"name": a.get("name"), "value": a.get("value") or "", "text": a.get("value") or ""})
+            elif a.get("name") and t not in ("checkbox", "radio", "file"):
+                self._f["fields"].append((a["name"], a.get("value") or ""))
+            elif a.get("name") and t in ("checkbox", "radio") and "checked" in a:
+                self._f["fields"].append((a["name"], a.get("value") or "on"))
+        elif tag == "button" and self._f is not None:
+            self._btn = {"name": a.get("name"), "value": a.get("value") or "", "text": ""}
+            self._f["buttons"].append(self._btn)
+        elif tag == "a" and a.get("href"):
+            self.links.append({"href": a["href"], "text": ""})
+            self._btn = self.links[-1]
+
+    def handle_data(self, data):
+        if self._btn is not None:
+            self._btn["text"] += data
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self._f = None
+        if tag in ("button", "a"):
+            self._btn = None
+
+
+async def _accept_disclaimer(sess, council_name: str, page_url: str, html: str) -> bool:
+    """Submit the council's 'Disclaimer' page the way a browser's Accept click would. True if a request was sent."""
+    g = _FormGrab()
+    g.feed(html)
+    _log(council_name, f"disclaimer page: {len(g.forms)} forms, buttons={[ (b['name'], b['text'].strip()[:20]) for f in g.forms for b in f['buttons']]!r}")
+    for f in g.forms:
+        btns = [b for b in f["buttons"] if re.search(r"accept|agree|continue|confirm", (b["text"] or "") + (b["value"] or ""), re.I)] or f["buttons"][:1]
+        if not btns:
+            continue
+        data = dict(f["fields"])
+        if btns[0]["name"]:
+            data[btns[0]["name"]] = btns[0]["value"]
+        target = urljoin(page_url, f["action"]) if f["action"] else page_url
+        _log(council_name, f"disclaimer: {f['method'].upper()} {target[-60:]} fields={sorted(data)!r}")
+        if f["method"] == "post":
+            r = await sess.post(target, data=data, headers={"Referer": page_url}, timeout=60)
+        else:
+            r = await sess.get(target, params=data, headers={"Referer": page_url}, timeout=60)
+        _log(council_name, f"disclaimer: reply HTTP {r.status_code}")
+        return True
+    for l in g.links:
+        if re.search(r"accept|agree", l["text"], re.I):
+            target = urljoin(page_url, l["href"])
+            _log(council_name, f"disclaimer: following link {target[-60:]}")
+            r = await sess.get(target, headers={"Referer": page_url}, timeout=60)
+            _log(council_name, f"disclaimer: reply HTTP {r.status_code}")
+            return True
+    i = html.lower().find("accept")
+    _log(council_name, f"⚠ could not find a way to accept the disclaimer; HTML near 'accept': {html[max(0, i - 400): i + 400]!r}")
+    return False
+
+
 async def _curl_try(council_name: str, base_url: str, proxy: Optional[str]) -> Optional[list[dict]]:
     """Cloudflare blocks Playwright's browser on this platform ('Sorry, you have been blocked', 2026-11-28).
     The Chrome-impersonating HTTP client passes where the browser does (as for Dumfries), so try that:
@@ -294,6 +367,16 @@ async def _curl_try(council_name: str, base_url: str, proxy: Optional[str]) -> O
         _log(council_name, f"curl_cffi: HTTP {r.status_code}, title={title.group(1).strip()[:60] if title else None!r}, {len(html)} bytes")
         if r.status_code != 200 or "you have been blocked" in html.lower():
             return None
+        if "disclaimer" in (title.group(1).lower() if title else ""):
+            if await _accept_disclaimer(sess, council_name, url, html):
+                try:
+                    r = await sess.get(url, timeout=60)
+                except Exception as e:
+                    _log(council_name, f"⚠ Weekly List reload failed: {type(e).__name__}: {str(e)[:80]}")
+                    return None
+                html = r.text
+                title = re.search(r"<title>(.*?)</title>", html, re.S | re.I)
+                _log(council_name, f"after disclaimer: HTTP {r.status_code}, title={title.group(1).strip()[:60] if title else None!r}, {len(html)} bytes")
         i = html.find("CSV")
         _log(council_name, f"curl_cffi: first CSV control HTML: {html[max(0, i - 300): i + 300]!r}")
         hrefs = []
