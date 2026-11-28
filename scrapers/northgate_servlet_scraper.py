@@ -375,7 +375,7 @@ class NorthgateServletPortal:
                 self._log(f"⚠ Could not set field {field_name!r}: {e}")
                 return False
 
-    async def scrape(self, browser: Browser, days_back: int) -> list[dict]:
+    async def _search_window(self, browser: Browser, start: date, end: date) -> list[dict]:
         url = f"{self.base_url}/portal/servlets/ApplicationSearchServlet"
         context = await browser.new_context(**CONTEXT_OPTIONS)
         page = await context.new_page()
@@ -393,10 +393,8 @@ class NorthgateServletPortal:
 
         await self._dismiss_overlay(page)
 
-        today = date.today()
-        start = today - timedelta(days=days_back)
         date_from_str = start.strftime("%d/%m/%Y")
-        date_to_str = today.strftime("%d/%m/%Y")
+        date_to_str = end.strftime("%d/%m/%Y")
 
         ok_from = await self._fill_date_field(page, f"{self.date_field}From", date_from_str)
         ok_to = await self._fill_date_field(page, f"{self.date_field}To", date_to_str)
@@ -434,6 +432,31 @@ class NorthgateServletPortal:
         apps = _parse_results_table(html, self.base_url, self.council_name)
         self._log(f"{len(apps)} results ({date_from_str} to {date_to_str})")
         return apps
+
+    async def scrape(self, browser: Browser, days_back: int) -> list[dict]:
+        today = date.today()
+        apps = await self._search_window(browser, today - timedelta(days=days_back), today)
+        if not apps or any(a.get("submitted_date") for a in apps):
+            return apps
+        # Some councils (Hartlepool) show NO date column in the results list, so every row comes back
+        # without a date. The search is by date though, so search one day at a time and stamp each row
+        # with the day it was found on (2026-11-28).
+        self._log(f"⚠ results list has no date column: searching one day at a time to date {len(apps)} rows")
+        dated, seen = [], set()
+        for n in range(days_back + 1):
+            if should_stop():
+                self._log("⚠ Time budget reached during day-by-day search, stopping")
+                break
+            day = today - timedelta(days=n)
+            day_apps = await self._search_window(browser, day, day)
+            for a in day_apps:
+                if a["reference"] in seen:
+                    continue
+                seen.add(a["reference"])
+                a["submitted_date"] = day.isoformat()
+                dated.append(a)
+        self._log(f"Day-by-day search dated {len(dated)} applications")
+        return dated or apps
 
     async def recheck_pending(self, browser: Browser, pending: list[dict]) -> list[dict]:
         """Real, confirmed PKID-based detail URL, reused directly here
