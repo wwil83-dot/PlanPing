@@ -312,6 +312,26 @@ class _FormGrab(HTMLParser):
             self._btn = None
 
 
+def _decode_weekly_reply(text: str) -> bytes:
+    """The page's script receives base64 of the file (possibly wrapped in a JSON string); fall back to plain text."""
+    import base64, json
+    t = (text or "").strip()
+    if not t:
+        return b""
+    try:
+        j = json.loads(t)
+        if isinstance(j, str):
+            t = j
+        elif isinstance(j, dict):
+            t = next((v for v in j.values() if isinstance(v, str) and len(v) > 50), t)
+    except Exception:
+        pass
+    try:
+        return base64.b64decode(t, validate=False)
+    except Exception:
+        return t.encode("utf-8", "ignore")
+
+
 async def _accept_disclaimer(sess, council_name: str, page_url: str, html: str) -> bool:
     """Submit the council's 'Disclaimer' page the way a browser's Accept click would. True if a request was sent."""
     g = _FormGrab()
@@ -391,14 +411,62 @@ async def _curl_try(council_name: str, base_url: str, proxy: Optional[str]) -> O
                 _log(council_name, f"inline script {n} near csv/weekly: {' '.join(body[max(0, j - 300): j + 900].split())!r}")
         srcs = [x for x in re.findall(r"""<script[^>]*\bsrc=["']([^"']+)["']""", html, re.I) if not re.search(r"jquery|bootstrap|cdn\.|googleapis|cloudflare", x, re.I)]
         _log(council_name, f"site scripts: {srcs[:8]!r}")
+        script_texts = {}
         for src in srcs[:6]:
             try:
                 sr = await sess.get(urljoin(url, src), timeout=60)
             except Exception as e:
                 continue
+            script_texts[src] = sr.text
             for mm in list(re.finditer(r"csv|weekly", sr.text, re.I))[:2]:
                 j = mm.start()
                 _log(council_name, f"script {src[-40:]} near {mm.group(0)!r}: {' '.join(sr.text[max(0, j - 300): j + 700].split())!r}")
+        # --- download each week through the same request the page's own JavaScript makes ---
+        # (page script: weeklyList("Planning/GetWeeklyListCSV", button, cb) -> reply is base64 of the CSV file)
+        dates = list(dict.fromkeys(re.findall(r"getWeeklyListCSV[^>]*data-date=[\"'](\d\d/\d\d/\d{4})[\"']", html)))
+        cutoff = date.today() - timedelta(days=DAYS_BACK + 6)
+        dates = [d for d in dates if datetime.strptime(d, "%d/%m/%Y").date() >= cutoff]
+        _log(council_name, f"week buttons within the window: {dates!r}")
+        tok = re.search(r"""name=["']__RequestVerificationToken["'][^>]*value=["']([^"']+)["']""", html) or \
+              re.search(r"""value=["']([^"']+)["'][^>]*name=["']__RequestVerificationToken["']""", html)
+        token = tok.group(1) if tok else None
+        endpoint = f"{base_url}/Planning/GetWeeklyListCSV"
+        failures = 0
+        for d in dates:
+            hdr = {"X-Requested-With": "XMLHttpRequest", "Referer": url, "Accept": "*/*"}
+            data = {"date": d}
+            if token:
+                data["__RequestVerificationToken"] = token
+                hdr["RequestVerificationToken"] = token
+            try:
+                rr = await sess.post(endpoint, data=data, headers=hdr, timeout=90)
+            except Exception as e:
+                _log(council_name, f"⚠ week {d}: {type(e).__name__}: {str(e)[:80]}")
+                failures += 1
+                continue
+            raw = _decode_weekly_reply(rr.text) if rr.status_code == 200 else b""
+            week = _parse_weeklylist_csv(raw, council_name) if raw else []
+            new = 0
+            for a in week:
+                if a["reference"] not in seen:
+                    seen.add(a["reference"])
+                    apps.append(a)
+                    new += 1
+            _log(council_name, f"week {d}: HTTP {rr.status_code}, {len(rr.text)} chars, {len(week)} parsed, {new} new (total {len(apps)})")
+            if not week:
+                failures += 1
+                if failures == 1:
+                    _log(council_name, f"⚠ first reply starts: {rr.text[:300]!r}")
+                    for src, txt in script_texts.items():
+                        mm = re.search(r"function\s+weeklyList|weeklyList\s*=\s*(async\s*)?function|const\s+weeklyList", txt)
+                        if mm:
+                            _log(council_name, f"weeklyList definition in {src[:30]}: {' '.join(txt[mm.start(): mm.start() + 1400].split())!r}")
+                            break
+                if failures >= 2:
+                    break
+            await asyncio.sleep(1.5)
+        if apps:
+            return apps
         hrefs = []
         for m in re.finditer(r"""href=["']([^"']*csv[^"']*)["']""", html, re.I):
             h = m.group(1).replace("&amp;", "&")
