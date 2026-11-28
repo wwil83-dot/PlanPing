@@ -4647,7 +4647,7 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-v1
-      - run: pip install playwright httpx
+      - run: pip install playwright httpx curl_cffi
       - run: playwright install --with-deps chromium
       - name: Run Vale of White Horse / South Oxfordshire Weekly List scraper
         env:
