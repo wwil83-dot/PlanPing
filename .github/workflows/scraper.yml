@@ -4655,6 +4655,7 @@ jobs:
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           MAX_MINUTES: "15"
           DAYS_BACK: "30"
+          HTTP_PROXY_URLS: ${{ secrets.PROBE_PROXY_URLS }},${{ secrets.PROBE_PROXY_URLS_2 }}
         run: cd scrapers && python vowh_soxon_weeklylist_scraper.py
 
   east_lothian_idox_diagnostic:
