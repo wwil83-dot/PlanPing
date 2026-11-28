@@ -271,6 +271,55 @@ async def _click_disclaimer_if_present(page, council_name: str) -> None:
     _log(council_name, "⚠ Could not click through disclaimer with any known selector")
 
 
+async def curl_fallback(council_name: str, base_url: str) -> list[dict]:
+    """Cloudflare blocks Playwright's browser on this platform ('Sorry, you have been blocked', 2026-11-28).
+    The Chrome-impersonating HTTP client passes where the browser does (as for Dumfries), so try that:
+    read the Weekly List page, find the CSV links, download the newest few weeks and parse them."""
+    try:
+        from curl_cffi.requests import AsyncSession
+    except Exception as e:
+        _log(council_name, f"⚠ curl_cffi is not installed ({e}); add 'curl_cffi' to the pip install line for this job")
+        return []
+    url = f"{base_url}/Planning/WeeklyList"
+    apps: list[dict] = []
+    seen: set[str] = set()
+    async with AsyncSession(impersonate="chrome") as sess:
+        try:
+            r = await sess.get(url, timeout=60)
+        except Exception as e:
+            _log(council_name, f"⚠ curl_cffi could not load the Weekly List: {type(e).__name__}: {str(e)[:100]}")
+            return []
+        html = r.text
+        title = re.search(r"<title>(.*?)</title>", html, re.S | re.I)
+        _log(council_name, f"curl_cffi: HTTP {r.status_code}, title={title.group(1).strip()[:60] if title else None!r}, {len(html)} bytes")
+        if r.status_code != 200 or "you have been blocked" in html.lower():
+            return []
+        i = html.find("CSV")
+        _log(council_name, f"curl_cffi: first CSV control HTML: {html[max(0, i - 300): i + 300]!r}")
+        hrefs = []
+        for m in re.finditer(r"""href=["']([^"']*csv[^"']*)["']""", html, re.I):
+            h = m.group(1).replace("&amp;", "&")
+            if h not in hrefs:
+                hrefs.append(h)
+        _log(council_name, f"curl_cffi: {len(hrefs)} CSV links found: {hrefs[:4]!r}")
+        for h in hrefs[: max(2, DAYS_BACK // 7 + 1)]:
+            link = h if h.startswith("http") else base_url + (h if h.startswith("/") else "/" + h)
+            try:
+                rr = await sess.get(link, timeout=60)
+            except Exception as e:
+                _log(council_name, f"⚠ CSV download failed: {type(e).__name__}: {str(e)[:80]}")
+                continue
+            week = _parse_weeklylist_csv(rr.content, council_name) if rr.status_code == 200 else []
+            new = 0
+            for a in week:
+                if a["reference"] not in seen:
+                    seen.add(a["reference"])
+                    apps.append(a)
+                    new += 1
+            _log(council_name, f"curl_cffi week {h[-40:]!r}: HTTP {rr.status_code}, {new} new (total {len(apps)})")
+    return apps
+
+
 async def scrape_council(browser, council_name: str, base_url: str) -> list[dict]:
     weekly_list_url = f"{base_url}/Planning/WeeklyList"
     all_apps: list[dict] = []
@@ -338,6 +387,10 @@ async def scrape_council(browser, council_name: str, base_url: str) -> list[dict
                 _log(council_name, f"PAGE DIAGNOSTIC url={page.url!r} title={title!r} body starts: {body[:500]!r}")
                 links = await page.evaluate("() => Array.from(document.querySelectorAll('a,button')).map(e => (e.tagName + ' ' + (e.getAttribute('href')||'') + ' ' + (e.className||'') + ' ' + (e.innerText||'').trim().slice(0,30))).filter(t => /csv|weekly/i.test(t)).slice(0,8)")
                 _log(council_name, f"PAGE DIAGNOSTIC csv/weekly controls: {links!r}")
+                if "blocked" in body.lower()[:200] or "attention required" in title.lower():
+                    _log(council_name, "Blocked by Cloudflare in the browser: trying the HTTP client instead")
+                    await context.close()
+                    return await curl_fallback(council_name, base_url)
             except Exception as e:
                 _log(council_name, f"PAGE DIAGNOSTIC failed: {e}")
         shown = False
