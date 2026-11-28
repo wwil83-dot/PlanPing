@@ -57,6 +57,12 @@ DAYS_BACK    = int(os.environ.get("DAYS_BACK", "30"))
 START_TIME = time.monotonic()
 
 
+NEW_REGISTER_URLS = {
+    "vale":  "https://valeofwhitehorse.planning-register.co.uk",
+    "south": "https://southoxfordshire.planning-register.co.uk",
+}
+
+
 def elapsed_minutes() -> float:
     return (time.monotonic() - START_TIME) / 60
 
@@ -457,7 +463,12 @@ async def main():
         browser = await pw.chromium.launch(headless=True, args=BROWSER_ARGS)
         print(f"Chromium launched: {browser.version}\n")
 
-        for council_name, base_url in VOWH_SOXON_COUNCILS:
+        for council_name, old_base_url in VOWH_SOXON_COUNCILS:
+            # 2026-11-28: both councils moved to the new "planning-register.co.uk" platform, and the addresses in
+            # vowh_soxon_councils.py are the old ones. The Weekly List page is still at /Planning/WeeklyList.
+            base_url = NEW_REGISTER_URLS.get(
+                "vale" if "vale" in council_name.lower() else "south", old_base_url)
+            print(f"    [{council_name}] using {base_url}  (councils file had {old_base_url})")
             total += await process_council(browser, council_name, base_url)
 
         await browser.close()
