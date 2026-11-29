@@ -2011,7 +2011,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && github.event.inputs.job == 'esl_scraper') ||
       (github.event_name == 'schedule' && github.event.schedule == '7 8 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.job == 'group_0807_morning1')
     runs-on: [self-hosted, uk-runner]
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -2028,7 +2028,8 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
-          MAX_MINUTES: "15"
+          MAX_MINUTES: "26"
+          MAX_PAGES: "30"
           DAYS_BACK: "30"
         run: cd scrapers && python esl_scraper.py
 
