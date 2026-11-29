@@ -5020,6 +5020,7 @@ jobs:
           MAX_MINUTES: "20"
           DAYS_BACK: "30"
           WEST_NORTHANTS_COUNCIL_ID: "562"
+          HTTP_PROXY_URLS: ${{ secrets.PROBE_PROXY_URLS }},${{ secrets.PROBE_PROXY_URLS_2 }}
         run: cd scrapers && python west_northants_scraper.py
 
   broxbourne_lpassure_diagnostic:
