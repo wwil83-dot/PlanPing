@@ -315,6 +315,52 @@ async def geocode(postcodes: list[str]) -> dict:
     return results
 
 
+# 2026-11-29: this vendor's Cloudflare firewall now refuses the runner's address ("Sorry, you have been blocked"), as it already did
+# for Vale of Glamorgan and the Oxfordshire councils. Open the site through the Webshare UK proxy list (HTTP_PROXY_URLS,
+# http://user:pass@host:port, comma separated); the first address that gets past the firewall is used for the whole run.
+PROXIES = [x.strip() for x in os.environ.get("HTTP_PROXY_URLS", "").split(",") if x.strip()]
+
+
+def _proxy_settings(url: str) -> dict:
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    d = {"server": f"{u.scheme or 'http'}://{u.hostname}:{u.port}"}
+    if u.username:
+        d["username"] = u.username
+    if u.password:
+        d["password"] = u.password
+    return d
+
+
+async def _is_blocked(page) -> bool:
+    try:
+        body = (await page.inner_text("body"))[:400].lower()
+        title = (await page.title()).lower()
+    except Exception:
+        return False
+    return "you have been blocked" in body or "access denied" in body or "attention required" in title
+
+
+async def open_session(browser):
+    """Returns (context, page) with the disclaimer accepted, trying the direct address first and then each proxy.
+    (None, None) if every address is blocked or the disclaimer cannot be accepted."""
+    candidates = [None] + PROXIES
+    for n, purl in enumerate(candidates):
+        label = "direct" if purl is None else f"proxy {n} of {len(PROXIES)}"
+        ctx = await browser.new_context(**({"proxy": _proxy_settings(purl)} if purl else {}), **CONTEXT_OPTIONS)
+        try:
+            pg = await ctx.new_page()
+            ok = await accept_disclaimer(pg)
+            if ok and not await _is_blocked(pg):
+                print(f"    Using {label}")
+                return ctx, pg
+            print(f"    {label}: " + ("blocked by Cloudflare" if await _is_blocked(pg) else "could not accept the disclaimer"))
+        except Exception as e:
+            print(f"    {label} unusable: {type(e).__name__}: {str(e)[:80]}")
+        await ctx.close()
+    return None, None
+
+
 async def accept_disclaimer(page) -> bool:
     """Real, confirmed one-time step: this vendor's site redirects to a
     Copyright & Disclaimer page on first visit, requiring an explicit
@@ -358,13 +404,9 @@ async def scrape() -> list[dict]:
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(headless=True, args=BROWSER_ARGS)
         print(f"Chromium launched: {browser.version}")
-        context = await browser.new_context(**CONTEXT_OPTIONS)
-        page = await context.new_page()
-
-        accepted = await accept_disclaimer(page)
-        if not accepted:
-            print("    ⚠ Could not get past the Disclaimer page — stopping")
-            await context.close()
+        context, page = await open_session(browser)
+        if context is None:
+            print("    ⚠ Could not get past the firewall / Disclaimer page on any address — stopping")
             await browser.close()
             return []
         print("    Disclaimer accepted")
