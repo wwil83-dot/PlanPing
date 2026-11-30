@@ -189,14 +189,38 @@ async def _body(page) -> str:
     return await page.inner_text("body")
 
 
+async def _settle(page, secs: int = 8):
+    """This old council system never goes completely quiet (broken images keep the network busy), so waiting for 'networkidle'
+    timed out and crashed the run (2026-11-30). Wait for the page itself, then give it a short, optional chance to settle."""
+    try:
+        await page.wait_for_load_state("networkidle", timeout=secs * 1000)
+    except Exception:
+        pass
+
+
+async def _goto(page, url: str, timeout: int = 60000, tries: int = 3):
+    last = None
+    for n in range(tries):
+        try:
+            await page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+            await _settle(page)
+            return
+        except Exception as e:
+            last = e
+            if n < tries - 1:
+                await asyncio.sleep(5 + 10 * n)
+    raise last
+
+
 async def run_search(page, kind: str, d_from: date, d_to: date):
     pre = "DateValid" if kind == "valid" else "DateDecided"
-    await page.goto(B + "welcome.asp", wait_until="networkidle", timeout=60000)
-    await page.goto(B + "search.asp", wait_until="networkidle", timeout=60000)
+    await _goto(page, B + "welcome.asp")
+    await _goto(page, B + "search.asp")
     await page.fill(f"input[name={pre}Start]", d_from.strftime("%d/%m/%Y"))
     await page.fill(f"input[name={pre}End]", d_to.strftime("%d/%m/%Y"))
     await page.click("input#Submit")
-    await page.wait_for_load_state("networkidle")
+    await page.wait_for_load_state("domcontentloaded")
+    await _settle(page)
 
 
 async def sweep(page, kind: str, d_from: date, d_to: date) -> tuple:
@@ -244,7 +268,7 @@ async def sweep(page, kind: str, d_from: date, d_to: date) -> tuple:
                 try:
                     if attempt == 3:
                         await run_search(page, kind, d_from, d_to)
-                    await page.goto(url, wait_until="networkidle", timeout=60000)
+                    await _goto(page, url, tries=1)
                     rows = parse_results_text(await _body(page))
                 except Exception as e:
                     print(f"    ⚠ {kind} page {n} attempt {attempt} error: {str(e)[:150]}")
@@ -375,7 +399,15 @@ async def main():
         ctx = await browser.new_context(user_agent=UA, locale="en-GB", ignore_https_errors=True,
                                         viewport={"width": 1400, "height": 1000})
         page = await ctx.new_page()
-        valid, ok1 = await sweep(page, "valid", d_from, today)
+        try:
+            valid, ok1 = await sweep(page, "valid", d_from, today)
+        except Exception as e:
+            if "imeout" in f"{type(e).__name__} {e}" or "net::" in str(e):
+                print(f"    ℹ The council's planning site did not answer ({type(e).__name__}: {str(e)[:120]}). "
+                      f"Nothing saved this run; the next run re-reads the same window.")
+                await browser.close()
+                return
+            raise
         await asyncio.sleep(PAGE_DELAY)
         decided, ok2 = await sweep(page, "decided", d_from, today)
         complete_run = ok1 and ok2
