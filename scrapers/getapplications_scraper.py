@@ -624,22 +624,39 @@ class GetApplicationsPortal:
                 await asyncio.sleep(4)
 
             week_str = monday.strftime("%d-%m-%Y")
-            try:
-                result = await page.evaluate(
-                    """async ({url, week}) => {
-                        const r = await fetch(url, {
-                            method: "POST",
-                            headers: {"Content-Type": "application/x-www-form-urlencoded"},
-                            body: `fa=getReceivedWeeklyList&week=${week}`,
-                            credentials: "same-origin"
-                        });
-                        const text = await r.text();
-                        return {status: r.status, text: text};
-                    }""",
-                    {"url": f"{self.base_url}/planning/index.html", "week": week_str},
-                )
-            except Exception as e:
-                self._log(f"⚠ In-page fetch error for week {week_str}: {e}")
+            result = None
+            last_err = None
+            for attempt in range(3):
+                try:
+                    result = await page.evaluate(
+                        """async ({url, week}) => {
+                            const r = await fetch(url, {
+                                method: "POST",
+                                headers: {"Content-Type": "application/x-www-form-urlencoded"},
+                                body: `fa=getReceivedWeeklyList&week=${week}`,
+                                credentials: "same-origin"
+                            });
+                            const text = await r.text();
+                            return {status: r.status, text: text};
+                        }""",
+                        {"url": f"{self.base_url}/planning/index.html", "week": week_str},
+                    )
+                    break
+                except Exception as e:
+                    last_err = e
+                    # "Execution context was destroyed": the page was still navigating
+                    # (WAF challenge reload) when the fetch ran, which used to lose the
+                    # first (current) week on every council. Wait for it to settle, retry.
+                    if attempt < 2 and re.search(r"context was destroyed|navigat", str(e), re.I):
+                        try:
+                            await page.wait_for_load_state("domcontentloaded", timeout=20_000)
+                        except Exception:
+                            pass
+                        await asyncio.sleep(4)
+                        continue
+                    break
+            if result is None:
+                self._log(f"⚠ In-page fetch error for week {week_str}: {last_err}")
                 continue
 
             status = result.get("status")
