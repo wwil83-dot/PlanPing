@@ -176,7 +176,8 @@ class Blocked(Exception):
     pass
 
 
-FLAKY_SERVERS = {190, 170, 65, 355, 371, 449, 234, 232, 175, 390, 389, 36, 323, 43, 242, 261}      # councils whose own server is known to be unreliable (Sandwell: HTTP 500s and timeouts; Bury: Fortinet 504 Gateway Timeout 2026-11-16; Southampton: search form timeouts on all proxies 2026-11-18); a timeout on every address is reported as info, not as a failure. 2026-11-25 added Bolsover 390 and North East Derbyshire 389 (same server: search form and detail-page timeouts). 2026-11-29 added Cornwall 261 (search form HTTP 404 / empty replies on every proxy). 2026-11-22 added Watford 449, Kingston 234, Sutton 232 (search form timeouts on every proxy) and Bradford 175 (HTTP 403 firewall block after the big backfill); for these a timeout or a block on a slice is info, never a red run
+FLAKY_ERR = r"imed? ?out|imeout|Empty reply|ConnectionError|curl: \((28|52|56)\)"      # timeout / empty reply / dropped connection: the council server, not us
+FLAKY_SERVERS = {190, 170, 65, 355, 371, 449, 234, 232, 175, 390, 389, 36, 323, 43, 242, 261, 530}      # councils whose own server is known to be unreliable (Sandwell: HTTP 500s and timeouts; Bury: Fortinet 504 Gateway Timeout 2026-11-16; Southampton: search form timeouts on all proxies 2026-11-18); a timeout on every address is reported as info, not as a failure. 2026-11-25 added Bolsover 390 and North East Derbyshire 389 (same server: search form and detail-page timeouts). 2026-12-01 added West Dunbartonshire 530 (search form timed out on all 11 proxies) and empty-reply/connection errors now count like timeouts (Cornwall). 2026-11-29 added Cornwall 261 (search form HTTP 404 / empty replies on every proxy). 2026-11-22 added Watford 449, Kingston 234, Sutton 232 (search form timeouts on every proxy) and Bradford 175 (HTTP 403 firewall block after the big backfill); for these a timeout or a block on a slice is info, never a red run
 
 
 class CouncilDown(Exception):
@@ -270,7 +271,7 @@ class Portal:
                 except RuntimeError as e:
                     self.log(f"search form unreachable (proxy {self.pi % max(1, len(PROXIES))}): {str(e)[:90]}")
                     if attempt >= 4 or not use_proxy:
-                        if self.cid in FLAKY_SERVERS and re.search(r"imed? ?out|imeout", str(e)):
+                        if self.cid in FLAKY_SERVERS and re.search(FLAKY_ERR, str(e)):
                             raise CouncilDown(f"search form timed out on every address ({str(e)[:60]})")
                         raise
                     self.pi += 1
@@ -390,7 +391,7 @@ async def sweep(p: Portal, kind: str, a: date, b: date, out: dict, problems: lis
             problems.append(f"{p.name}: {kind} {a} has too many results for one day")
         return
     except Exception as e:
-        if p.cid in FLAKY_SERVERS and (isinstance(e, Blocked) or re.search(r"imed? ?out|imeout", str(e))):
+        if p.cid in FLAKY_SERVERS and (isinstance(e, Blocked) or re.search(FLAKY_ERR, str(e))):
             DOWN.append(f"{p.name}: {kind} {a}..{b}: {str(e)[:100]}")      # known-unreliable server: info, retried tomorrow, not a red run
             p.log(f"ℹ {kind} {a}..{b}: {str(e)[:100]} (known unreliable server, will retry tomorrow)")
             return
