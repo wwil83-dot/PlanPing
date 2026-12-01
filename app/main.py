@@ -1544,15 +1544,16 @@ async def towns_index(request: Request, q: Optional[str] = None):
 
 @app.get("/towns/county/{county_slug}", response_class=HTMLResponse)
 async def towns_by_county(request: Request, county_slug: str):
-    county_name = county_slug.replace("-", " ")
-
+    # The link in towns.html is county|lower|replace(' ', '-'), so match on exactly that
+    # (counties such as "Southend-on-Sea" or "Powys - Powys" contain hyphens, which the old
+    # slug.replace("-", " ") lookup could never match, giving 404s).
     async with get_db() as db:
         rows = await db.fetch("""
             SELECT name, slug, county, region
             FROM towns
-            WHERE county ILIKE $1
+            WHERE lower(replace(county, ' ', '-')) = $1
             ORDER BY name
-        """, county_name)
+        """, county_slug.lower())
 
     if not rows:
         raise HTTPException(404, "County not found")
