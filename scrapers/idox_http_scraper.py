@@ -558,7 +558,7 @@ async def add_outcomes(p: Portal, apps: list, problems: list):
     try:
         for a in todo:
             if minutes() > MAX_MINUTES:
-                problems.append(f"{p.name}: MAX_MINUTES reached while reading decision details")
+                PARTIALS.append(f"{p.name}: time budget reached while reading decision details; the unread ones stay 'closed' and are read on the next runs")   # info, not a failure: the lists were saved
                 break
             url = a["council_url"]
             r = None
