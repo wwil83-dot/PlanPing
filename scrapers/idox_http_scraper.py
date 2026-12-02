@@ -84,6 +84,7 @@ COUNCILS = [
     ("Dover District Council", "https://publicaccess.dover.gov.uk/online-applications", 272),
     ("Lewes District Council", "https://planningpa.lewes-eastbourne.gov.uk/online-applications", 275),
     ("Hertsmere Borough Council", "https://www6.hertsmere.gov.uk/online-applications", 43),
+    ("Hastings Borough Council", "https://publicaccess.hastings.gov.uk/online-applications", 567),   # 2026-12-02: the Playwright batches stopped saving it after 20 Nov (only 40 rows); portal is fine, so read it here every night
     ("Sheffield City Council", "https://planningapps.sheffield.gov.uk/online-applications", 63),
     ("Shropshire Council", "https://pa.shropshire.gov.uk/online-applications", 364),
     ("Somerset Council (Mendip)", "https://publicaccess.mendip.gov.uk/online-applications", 370),
