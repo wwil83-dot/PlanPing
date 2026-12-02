@@ -7701,7 +7701,7 @@ jobs:
         run: cd scrapers && python idox_http_scraper.py
 
   idox_http_backfill_hastings:
-    # Hastings (id 567): the Playwright batches stopped saving it after 20 Nov (only 40 rows, newest received 2026-11-17). LIVE BACKFILL of the last 45 days through the HTTP scraper. Safe to re-run.
+    # Hastings (id 567) and Orkney (352): the Playwright batches stopped saving it after 20 Nov (only 40 rows, newest received 2026-11-17). LIVE BACKFILL of the last 45 days through the HTTP scraper. Safe to re-run.
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.job == 'idox_http_backfill_hastings'
     runs-on: [self-hosted, uk-runner]
     timeout-minutes: 70
@@ -7711,7 +7711,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install httpx curl_cffi beautifulsoup4 playwright
-      - name: Backfill Hastings
+      - name: Backfill Hastings and Orkney
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
@@ -7721,7 +7721,7 @@ jobs:
           DETAIL_MAX: "300"
           MAX_MINUTES: "60"
           DRY_RUN: "0"
-          HTTP_COUNCILS: "567"
+          HTTP_COUNCILS: "567,352"
         run: cd scrapers && python idox_http_scraper.py
 
   idox_http_nightly_shrop:
@@ -7843,7 +7843,7 @@ jobs:
           DETAIL_MAX: "60"
           MAX_MINUTES: "60"
           DRY_RUN: "0"
-          HTTP_COUNCILS: "440,530,412,272,275,43,175,270,261,316,70,323,36,567"
+          HTTP_COUNCILS: "440,530,412,272,275,43,175,270,261,316,70,323,36,567,352"
         run: cd scrapers && python idox_http_scraper.py
 
   idox_http_backfill_blocked:
