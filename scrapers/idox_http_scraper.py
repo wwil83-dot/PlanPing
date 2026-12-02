@@ -480,6 +480,7 @@ def outcome(raw: str) -> str:
 
 OUTCOMES_SEEN = {}                    # council -> {label: mapped status}
 DETAIL_MAX = int(os.environ.get("DETAIL_MAX", "150"))
+DETAIL_ROTATE = os.environ.get("DETAIL_ROTATE", "1") == "1"      # on a detail-page block, switch proxy instead of waiting (set 0 for the old behaviour)
 _DETAIL_SHOWN = set()
 
 
@@ -552,6 +553,7 @@ async def add_outcomes(p: Portal, apps: list, problems: list):
     waits = 0
     no_gain = 0
     ok_run = 0
+    rot_fail = 0                                   # address switches in a row that did not get a page through
     cool = COOLDOWN
     try:
         for a in todo:
@@ -580,6 +582,20 @@ async def add_outcomes(p: Portal, apps: list, problems: list):
                 strikes += 1
                 key = "empty-200" if soft else str(r.status_code)
                 http[key] = http.get(key, 0) + 1
+                if strikes >= 2 and DETAIL_ROTATE and PROXIES and p.cid not in DIRECT and rot_fail < 3:
+                    # The block is usually on our address (Buckinghamshire: 429 after ~13 pages): switch to the next proxy and carry on
+                    # instead of waiting minutes. If three switches in a row get nothing through, fall back to the wait below.
+                    rot_fail += 1
+                    p.pi += 1
+                    try:
+                        await p.session.close()
+                    except Exception:
+                        pass
+                    p.session = p.mk_session()
+                    p.log(f"detail pages blocked after {ok_run} pages in a row: switching to proxy {p.pi % len(PROXIES)}")
+                    strikes = 0
+                    ok_run = 0
+                    continue
                 if strikes >= 2:
                     # These portals allow only about a dozen detail pages and then block our address for a few minutes (a 10 minute
                     # wait always worked; East Riding answers 403 instead of 429). Wait it out, then carry on.
@@ -606,6 +622,7 @@ async def add_outcomes(p: Portal, apps: list, problems: list):
             if waits and ok_run == 0:
                 p.log(f"detail pages open again after the wait ({waits} so far)")
             strikes = 0
+            rot_fail = 0
             ok_run += 1
             http["200"] = http.get("200", 0) + 1
             f = detail_fields(r.text)
