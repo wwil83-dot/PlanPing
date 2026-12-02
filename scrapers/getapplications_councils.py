@@ -91,6 +91,8 @@ COUNCIL_DB_IDS: dict[str, int | None] = {
     "Rother District Council":                    276,
     # ADDED 2026-11-23 — Great Yarmouth moved to the same getApplications-format portal (/planning/index.html?fa=search, Weekly Received / Weekly Determined lists). Existing DB row 305.
     "Great Yarmouth Borough Council":             305,
+    # ADDED 2026-12-02 — Thanet moved from Idox (planning.thanet.gov.uk, empty since October) to the getApplications-format "Council Direct" portal. Existing DB row 254.
+    "Thanet District Council":                    254,
 }
 
 # (council_name_as_in_supabase_db, base_url — host only, no path)
@@ -115,6 +117,7 @@ GETAPPLICATIONS_COUNCILS = [
     ("Gwynedd Council",                       "https://amg.gwynedd.llyw.cymru"),
     ("Ceredigion County Council",             "https://ceredigion-online.tascomi.com"),
     ("Great Yarmouth Borough Council",        "https://plan-and-regulatory.great-yarmouth.gov.uk"),
+    ("Thanet District Council",               "https://planningandbuildingcontrol.thanet.gov.uk"),
 ]
 
 
