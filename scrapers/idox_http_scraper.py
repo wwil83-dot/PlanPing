@@ -86,6 +86,12 @@ COUNCILS = [
     ("Hertsmere Borough Council", "https://www6.hertsmere.gov.uk/online-applications", 43),
     ("Hastings Borough Council", "https://publicaccess.hastings.gov.uk/online-applications", 567),   # 2026-12-02: the Playwright batches stopped saving it after 20 Nov (only 40 rows); portal is fine, so read it here every night
     ("Orkney Islands Council", "https://planningandwarrant.orkney.gov.uk/online-applications", 352),   # 2026-12-02: the Playwright monthly list only finds a handful and none in the last 14 days (portal says the query is too broad); read it here instead
+    ("Buckinghamshire Council", "https://publicaccess.buckinghamshire.gov.uk/online-applications", 381),   # 2026-12-02: the Playwright scraper was parked on 2026-09-01 (timeouts); only the small ODP pilot register feeds it. Trying the proxy/HTTP route (dry run first).
+    # 2026-12-02: thin/stale in the database via the browser batches (Thanet newest 2026-07-31); backfill first, then add to the nightly group.
+    ("Thanet District Council", "https://planning.thanet.gov.uk/online-applications", 254),
+    ("Oadby and Wigston Borough Council", "https://pa.oadby-wigston.gov.uk/online-applications", 451),
+    ("Merthyr Tydfil County Borough Council", "https://publicaccess.merthyr.gov.uk/online-applications", 540),
+    ("Castle Point Borough Council", "https://publicaccess.castlepoint.gov.uk/online-applications", 283),
     ("Sheffield City Council", "https://planningapps.sheffield.gov.uk/online-applications", 63),
     ("Shropshire Council", "https://pa.shropshire.gov.uk/online-applications", 364),
     ("Somerset Council (Mendip)", "https://publicaccess.mendip.gov.uk/online-applications", 370),
