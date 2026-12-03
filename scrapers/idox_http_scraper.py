@@ -142,14 +142,15 @@ DELAY = float(os.environ.get("REQUEST_DELAY_SECONDS", "1.5"))
 # HTTP_PROXY_URLS: optional comma list of http://user:pass@host:port. Each council sticks to one proxy (its cid picks it) so the
 # session cookie and CSRF token stay on one IP; if a portal cannot be reached, the next proxy is tried. DIRECT councils never use one.
 PROXIES = [x.strip() for x in os.environ.get("HTTP_PROXY_URLS", "").split(",") if x.strip()]
-DIRECT = {389, 390, 391, 362, 361}   # 355 (Dumfries and Galloway) removed 2026-11-29: the direct route has timed out on every run since 18 Nov while the site works from a home connection, so it now goes through the proxies like the others
+DIRECT = {389, 390, 391, 362, 361, 233, 244}   # 233 Merton, 244 Islington added 2026-12-03: every proxy fails with "CONNECT tunnel" errors, so try the runner's own UK address
+DIRECT_NOTE = None   # 355 (Dumfries and Galloway) removed 2026-11-29: the direct route has timed out on every run since 18 Nov while the site works from a home connection, so it now goes through the proxies like the others
 # Portals that answer HTTP 429 at the normal pace (seen 2026-10-28): Westminster, Enfield, South Downs. Seconds between requests.
 SLOW = {267: 6.0, 242: 5.0, 257: 5.0, 364: 10.0, 475: 3.0, 37: 3.5, 223: 3.5, 32: 3.5, 271: 3.5, 228: 3.5}
 # Portals whose detail pages never say what was decided (only 'Decided'): reading them is wasted requests, so decided stay 'closed'.
 NO_DETAIL = {351, 79, 181}
 COOLDOWN = int(os.environ.get("DETAIL_COOLDOWN_SECONDS", "300"))      # first wait after a block; grows by 2 min each time a wait was not enough
 # Certificate chains these portals do not send in full (probe 2026-10-29: fine with verification off; public pages, no logins).
-INSECURE = {392, 176, 219, 58, 63, 181, 530, 275, 43, 311, 270, 70, 323, 242, 567, 352, 451, 540, 283, 300}   # 300 New Forest added 2026-12-03   # 2026-12-02 added Hastings 567, Orkney 352, Oadby and Wigston 451, Merthyr Tydfil 540, Castle Point 283 (CertificateVerifyError on every proxy); 275 Lewes, 43 Hertsmere added 2026-11-19: incomplete certificate chain (CertificateVerifyError on every proxy)
+INSECURE = {392, 176, 219, 58, 63, 181, 530, 275, 43, 311, 270, 70, 323, 242, 567, 352, 451, 540, 283, 300, 75}   # 300 New Forest, 75 Wandsworth added 2026-12-03   # 2026-12-02 added Hastings 567, Orkney 352, Oadby and Wigston 451, Merthyr Tydfil 540, Castle Point 283 (CertificateVerifyError on every proxy); 275 Lewes, 43 Hertsmere added 2026-11-19: incomplete certificate chain (CertificateVerifyError on every proxy)
 # Proxy that got through to each council in the probes (index into HTTP_PROXY_URLS). Several councils block some of our proxy
 # addresses (timeouts on 0, 1, 2), so each council starts on a proxy known to work and falls back to the others.
 # Rebuilt 2026-11-09 from idox_proxy_probe after Webshare replaced the proxy list (195.40.x.x again). The numbers are positions in
