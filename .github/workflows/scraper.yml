@@ -7870,7 +7870,7 @@ jobs:
           DETAIL_MAX: "300"
           MAX_MINUTES: "85"
           DRY_RUN: "0"
-          HTTP_COUNCILS: "567,352,254,451,540,283"
+          HTTP_COUNCILS: "567,352,254,451,540,283,385,386"
         run: cd scrapers && python idox_http_scraper.py
 
   idox_http_nightly_shrop:
@@ -7992,7 +7992,7 @@ jobs:
           DETAIL_MAX: "60"
           MAX_MINUTES: "60"
           DRY_RUN: "0"
-          HTTP_COUNCILS: "440,530,412,272,275,43,175,270,261,316,70,323,36,567,352"
+          HTTP_COUNCILS: "440,530,412,272,275,43,175,270,261,316,70,323,36,567,352,385,386"
         run: cd scrapers && python idox_http_scraper.py
 
   idox_http_backfill_blocked:
