@@ -88,6 +88,12 @@ COUNCILS = [
     ("Orkney Islands Council", "https://planningandwarrant.orkney.gov.uk/online-applications", 352),   # 2026-12-02: the Playwright monthly list only finds a handful and none in the last 14 days (portal says the query is too broad); read it here instead
     ("Buckinghamshire Council", "https://publicaccess.buckinghamshire.gov.uk/online-applications", 381),   # 2026-12-02: the Playwright scraper was parked on 2026-09-01 (timeouts); only the small ODP pilot register feeds it. Trying the proxy/HTTP route (dry run first).
     # 2026-12-02: thin/stale in the database via the browser batches (Thanet newest 2026-07-31); backfill first, then add to the nightly group.
+    # 2026-12-03: these answer the browser batch with 429 / empty pages (Rushmoor loads fine in a normal browser but blocks datacentre and VPN addresses). Dry run first.
+    # Broadland and South Norfolk are NOT here: they share one portal and need the district filter that only the browser scraper has.
+    ("Rushmoor Borough Council", "https://publicaccess.rushmoor.gov.uk/online-applications", 299),
+    ("New Forest District Council", "https://planning.newforest.gov.uk/online-applications", 300),
+    ("Kings Lynn and West Norfolk Borough Council", "https://online.west-norfolk.gov.uk/online-applications", 385),
+    ("North Norfolk District Council", "https://idoxpa.north-norfolk.gov.uk/online-applications", 386),
     ("Thanet District Council", "https://planning.thanet.gov.uk/online-applications", 254),
     ("Oadby and Wigston Borough Council", "https://pa.oadby-wigston.gov.uk/online-applications", 451),
     ("Merthyr Tydfil County Borough Council", "https://publicaccess.merthyr.gov.uk/online-applications", 540),
