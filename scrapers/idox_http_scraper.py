@@ -96,9 +96,6 @@ COUNCILS = [
     ("North Norfolk District Council", "https://idoxpa.north-norfolk.gov.uk/online-applications", 386),
     # 2026-12-03: London boroughs with no live data (needed for the weekly London extension/loft list). Addresses are the ones already in the councils table (inactive duplicate rows). Dry run first.
     ("London Borough of Barnet", "https://publicaccess.barnet.gov.uk/online-applications", 241),
-    ("Wandsworth LBC", "https://planning2.wandsworth.gov.uk/online-applications", 75),
-    ("London Borough of Merton", "https://planning.merton.gov.uk/online-applications", 233),
-    ("London Borough of Islington", "https://planningandbuilding.islington.gov.uk/online-applications", 244),
     ("Thanet District Council", "https://planning.thanet.gov.uk/online-applications", 254),
     ("Oadby and Wigston Borough Council", "https://pa.oadby-wigston.gov.uk/online-applications", 451),
     ("Merthyr Tydfil County Borough Council", "https://publicaccess.merthyr.gov.uk/online-applications", 540),
@@ -142,8 +139,7 @@ DELAY = float(os.environ.get("REQUEST_DELAY_SECONDS", "1.5"))
 # HTTP_PROXY_URLS: optional comma list of http://user:pass@host:port. Each council sticks to one proxy (its cid picks it) so the
 # session cookie and CSRF token stay on one IP; if a portal cannot be reached, the next proxy is tried. DIRECT councils never use one.
 PROXIES = [x.strip() for x in os.environ.get("HTTP_PROXY_URLS", "").split(",") if x.strip()]
-DIRECT = {389, 390, 391, 362, 361, 233, 244}   # 233 Merton, 244 Islington added 2026-12-03: every proxy fails with "CONNECT tunnel" errors, so try the runner's own UK address
-DIRECT_NOTE = None   # 355 (Dumfries and Galloway) removed 2026-11-29: the direct route has timed out on every run since 18 Nov while the site works from a home connection, so it now goes through the proxies like the others
+DIRECT = {389, 390, 391, 362, 361}   # 355 (Dumfries and Galloway) removed 2026-11-29: the direct route has timed out on every run since 18 Nov while the site works from a home connection, so it now goes through the proxies like the others
 # Portals that answer HTTP 429 at the normal pace (seen 2026-10-28): Westminster, Enfield, South Downs. Seconds between requests.
 SLOW = {267: 6.0, 242: 5.0, 257: 5.0, 364: 10.0, 475: 3.0, 37: 3.5, 223: 3.5, 32: 3.5, 271: 3.5, 228: 3.5}
 # Portals whose detail pages never say what was decided (only 'Decided'): reading them is wasted requests, so decided stay 'closed'.
