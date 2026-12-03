@@ -49,7 +49,8 @@ from typing import Optional
 import asyncpg
 import httpx
 
-DOWNLOAD_BASE_URL = "http://download.companieshouse.gov.uk/BasicCompanyDataAsOneFile-{date}.zip"
+DOWNLOAD_BASE_URL = "https://download.companieshouse.gov.uk/BasicCompanyDataAsOneFile-{date}.zip"
+DOWNLOAD_INDEX_URL = "https://download.companieshouse.gov.uk/en_output.html"   # lists the one current file; its date is the publish day (2026-12-02), not always the 1st, and older months are removed
 MAX_PER_TOWN_TRADE = int(os.environ.get("MAX_PER_TOWN_TRADE", "20"))
 
 # Real, confirmed UK SIC 2007 codes for each trade category — verified
@@ -117,10 +118,36 @@ def parse_incorporation_date(value: str) -> Optional[date]:
         return None
 
 
-async def download_and_extract_csv(client: httpx.AsyncClient) -> io.StringIO:
-    current_url, fallback_url = find_real_download_url()
+async def _candidate_urls(client: httpx.AsyncClient) -> list[str]:
+    """The file is named after the day it was published (any day in the first working days of the month), and only the
+    latest one is kept online, so read the link off Companies House's own download page. Fall back to guessing dates."""
+    urls: list[str] = []
+    try:
+        page = await client.get(DOWNLOAD_INDEX_URL, timeout=60, follow_redirects=True)
+        if page.status_code == 200:
+            for name in re.findall(r"BasicCompanyDataAsOneFile-\d{4}-\d{2}-\d{2}\.zip", page.text):
+                u = DOWNLOAD_BASE_URL.format(date=name[len("BasicCompanyDataAsOneFile-"):-len(".zip")])
+                if u not in urls:
+                    urls.append(u)
+            print(f"Download page lists: {urls or 'no matching link found'}")
+        else:
+            print(f"Download page HTTP {page.status_code}: guessing dates instead")
+    except Exception as e:
+        print(f"  ⚠ Could not read the download page ({type(e).__name__}: {e!r}): guessing dates instead")
+    today = date.today()
+    for back in range(0, 12):                       # the last 12 days, newest first
+        u = DOWNLOAD_BASE_URL.format(date=(today - timedelta(days=back)).isoformat())
+        if u not in urls:
+            urls.append(u)
+    for u in find_real_download_url():              # the 1st of this and last month, as before
+        u = u.replace("http://", "https://")
+        if u not in urls:
+            urls.append(u)
+    return urls
 
-    for url in (current_url, fallback_url):
+
+async def download_and_extract_csv(client: httpx.AsyncClient) -> io.StringIO:
+    for url in await _candidate_urls(client):
         print(f"Trying: {url}")
         try:
             r = await client.get(url, timeout=180, follow_redirects=True)
@@ -132,11 +159,11 @@ async def download_and_extract_csv(client: httpx.AsyncClient) -> io.StringIO:
                     with z.open(csv_name) as f:
                         return io.StringIO(f.read().decode("utf-8", errors="replace"))
             else:
-                print(f"  Real HTTP status: {r.status_code} — trying fallback")
+                print(f"  Real HTTP status: {r.status_code} — trying the next one")
         except Exception as e:
-            print(f"  ⚠ Failed: {type(e).__name__}: {e!r} — trying fallback")
+            print(f"  ⚠ Failed: {type(e).__name__}: {e!r} — trying the next one")
 
-    raise RuntimeError("Could not download Companies House data from current or previous month")
+    raise RuntimeError("Could not download the Companies House company data file (page link and recent dates all failed)")
 
 
 def stream_matching_companies(csv_file: io.StringIO) -> list[dict]:
