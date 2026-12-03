@@ -94,6 +94,11 @@ COUNCILS = [
     ("New Forest District Council", "https://planning.newforest.gov.uk/online-applications", 300),
     ("Kings Lynn and West Norfolk Borough Council", "https://online.west-norfolk.gov.uk/online-applications", 385),
     ("North Norfolk District Council", "https://idoxpa.north-norfolk.gov.uk/online-applications", 386),
+    # 2026-12-03: London boroughs with no live data (needed for the weekly London extension/loft list). Addresses are the ones already in the councils table (inactive duplicate rows). Dry run first.
+    ("London Borough of Barnet", "https://publicaccess.barnet.gov.uk/online-applications", 241),
+    ("Wandsworth LBC", "https://planning2.wandsworth.gov.uk/online-applications", 75),
+    ("London Borough of Merton", "https://planning.merton.gov.uk/online-applications", 233),
+    ("London Borough of Islington", "https://planningandbuilding.islington.gov.uk/online-applications", 244),
     ("Thanet District Council", "https://planning.thanet.gov.uk/online-applications", 254),
     ("Oadby and Wigston Borough Council", "https://pa.oadby-wigston.gov.uk/online-applications", 451),
     ("Merthyr Tydfil County Borough Council", "https://publicaccess.merthyr.gov.uk/online-applications", 540),
