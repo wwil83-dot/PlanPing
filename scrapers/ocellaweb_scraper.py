@@ -278,7 +278,14 @@ async def geocode(postcodes: list[str]) -> dict:
 _TRUNC_RE = re.compile(r"First\s+(\d+)\s+results?\s+shown,\s+there\s+are\s+(\d+)\s+in\s+total", re.I)
 
 
-async def _run_search(page, base_url: str, council_name: str, from_str: str, to_str: str) -> Optional[str]:
+_FIELDS_LOGGED: set[str] = set()
+# Used only when one day still has more results than the portal will show (Havering shows 6): search that day again
+# with each of these words in the proposal, so the building-work applications are not the ones left out.
+TRUNCATED_DAY_KEYWORDS = ["extension", "loft", "dormer", "storey"]
+
+
+async def _run_search(page, base_url: str, council_name: str, from_str: str, to_str: str,
+                      proposal: Optional[str] = None) -> Optional[str]:
     """Open the search page, fill the received-date range, submit, return the results HTML (None on failure)."""
     try:
         await page.goto(f"{base_url}/OcellaWeb/planningSearch", wait_until="domcontentloaded", timeout=45_000)
@@ -295,6 +302,19 @@ async def _run_search(page, base_url: str, council_name: str, from_str: str, to_
     except Exception as e:
         _log(council_name, f"⚠ Could not fill date fields: {e}")
         return None
+    if proposal:
+        try:
+            await page.fill("#proposal", proposal, timeout=4_000)
+        except Exception:
+            if council_name not in _FIELDS_LOGGED:
+                _FIELDS_LOGGED.add(council_name)
+                try:
+                    ids = await page.eval_on_selector_all("input, select, textarea",
+                                                          "els => els.map(e => (e.id || '') + '|' + (e.name || ''))")
+                    _log(council_name, f"⚠ No #proposal field; form fields are: {ids}")
+                except Exception:
+                    pass
+            return None
     try:
         # scoped to the form holding the date fields (an unscoped "Search" selector matched another element)
         form_with_dates = page.locator("form").filter(has=page.locator("#receivedFrom"))
@@ -347,7 +367,14 @@ async def scrape(browser: Browser, council_name: str, base_url: str, days_back: 
             day_apps = _parse_results_table(day_html, base_url, council_name)
             dm = _TRUNC_RE.search(BeautifulSoup(day_html, "html.parser").get_text(" ", strip=True))
             if dm and int(dm.group(2)) > int(dm.group(1)):
-                _log(council_name, f"⚠ {d_str}: only {dm.group(1)} of {dm.group(2)} shown; the rest cannot be read")
+                _log(council_name, f"{d_str}: only {dm.group(1)} of {dm.group(2)} shown, so also searching it by building-work words")
+            if dm and int(dm.group(2)) > int(dm.group(1)):
+                for kw in TRUNCATED_DAY_KEYWORDS:
+                    kw_html = await _run_search(page, base_url, council_name, d_str, d_str, proposal=kw)
+                    if kw_html is None:
+                        break
+                    day_apps += _parse_results_table(kw_html, base_url, council_name)
+                    await asyncio.sleep(1.0)
             for a in day_apps:
                 if not a.get("submitted_date"):
                     a["submitted_date"] = day.isoformat()
