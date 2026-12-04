@@ -53,7 +53,7 @@ CONTEXT_OPTIONS = {
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "")
-MAX_MINUTES  = int(os.environ.get("MAX_MINUTES", "30"))
+MAX_MINUTES  = int(os.environ.get("MAX_MINUTES", "15"))
 CONCURRENCY  = int(os.environ.get("CONCURRENCY", "1"))
 DAYS_BACK    = int(os.environ.get("DAYS_BACK", "30"))
 RECHECK_LIMIT = int(os.environ.get("RECHECK_LIMIT", "50"))
@@ -279,13 +279,15 @@ _TRUNC_RE = re.compile(r"First\s+(\d+)\s+results?\s+shown,\s+there\s+are\s+(\d+)
 
 
 _FIELDS_LOGGED: set[str] = set()
-# Used only when one day still has more results than the portal will show (Havering shows 6): search that day again
-# with each of these words in the proposal, so the building-work applications are not the ones left out.
-TRUNCATED_DAY_KEYWORDS = ["extension", "loft", "dormer", "storey"]
+_AREA_OPTIONS: dict[str, list[str]] = {}
+# Havering shows only 6 results per search and has no proposal box. Its form does have Reference and Area (ward) boxes,
+# so a day that is still cut off is searched again by reference letter (P = planning, D = certificates of lawfulness, which
+# is where householder extensions and lofts are), and any letter still cut off is split again by area.
+TRUNCATED_DAY_REF_PREFIXES = ["P", "D"]
 
 
 async def _run_search(page, base_url: str, council_name: str, from_str: str, to_str: str,
-                      proposal: Optional[str] = None) -> Optional[str]:
+                      fields: Optional[dict] = None) -> Optional[str]:
     """Open the search page, fill the received-date range, submit, return the results HTML (None on failure)."""
     try:
         await page.goto(f"{base_url}/OcellaWeb/planningSearch", wait_until="domcontentloaded", timeout=45_000)
@@ -302,18 +304,14 @@ async def _run_search(page, base_url: str, council_name: str, from_str: str, to_
     except Exception as e:
         _log(council_name, f"⚠ Could not fill date fields: {e}")
         return None
-    if proposal:
+    for fid, val in (fields or {}).items():
         try:
-            await page.fill("#proposal", proposal, timeout=4_000)
-        except Exception:
-            if council_name not in _FIELDS_LOGGED:
-                _FIELDS_LOGGED.add(council_name)
-                try:
-                    ids = await page.eval_on_selector_all("input, select, textarea",
-                                                          "els => els.map(e => (e.id || '') + '|' + (e.name || ''))")
-                    _log(council_name, f"⚠ No #proposal field; form fields are: {ids}")
-                except Exception:
-                    pass
+            if fid == "area":
+                await page.select_option("#area", value=val, timeout=4_000)
+            else:
+                await page.fill(f"#{fid}", val, timeout=4_000)
+        except Exception as e:
+            _log(council_name, f"⚠ Could not set the {fid} field: {str(e)[:100]}")
             return None
     try:
         # scoped to the form holding the date fields (an unscoped "Search" selector matched another element)
@@ -331,6 +329,24 @@ async def _run_search(page, base_url: str, council_name: str, from_str: str, to_
         pass
     await asyncio.sleep(1)
     return await page.content()
+
+
+async def _area_options(page, base_url: str, council_name: str) -> list[str]:
+    if council_name in _AREA_OPTIONS:
+        return _AREA_OPTIONS[council_name]
+    vals: list[str] = []
+    try:
+        await page.goto(f"{base_url}/OcellaWeb/planningSearch", wait_until="domcontentloaded", timeout=45_000)
+        vals = await page.eval_on_selector_all("#area option", "els => els.map(e => e.value).filter(v => v)")
+    except Exception as e:
+        _log(council_name, f"⚠ Could not read the area list: {str(e)[:100]}")
+    _AREA_OPTIONS[council_name] = vals
+    return vals
+
+
+def _is_cut(html: str) -> bool:
+    m = _TRUNC_RE.search(BeautifulSoup(html, "html.parser").get_text(" ", strip=True))
+    return bool(m and int(m.group(2)) > int(m.group(1)))
 
 
 async def scrape(browser: Browser, council_name: str, base_url: str, days_back: int) -> list[dict]:
@@ -367,13 +383,22 @@ async def scrape(browser: Browser, council_name: str, base_url: str, days_back: 
             day_apps = _parse_results_table(day_html, base_url, council_name)
             dm = _TRUNC_RE.search(BeautifulSoup(day_html, "html.parser").get_text(" ", strip=True))
             if dm and int(dm.group(2)) > int(dm.group(1)):
-                _log(council_name, f"{d_str}: only {dm.group(1)} of {dm.group(2)} shown, so also searching it by building-work words")
+                _log(council_name, f"{d_str}: only {dm.group(1)} of {dm.group(2)} shown, so also searching it by reference letter")
             if dm and int(dm.group(2)) > int(dm.group(1)):
-                for kw in TRUNCATED_DAY_KEYWORDS:
-                    kw_html = await _run_search(page, base_url, council_name, d_str, d_str, proposal=kw)
-                    if kw_html is None:
+                for pref in TRUNCATED_DAY_REF_PREFIXES:
+                    ph = await _run_search(page, base_url, council_name, d_str, d_str, {"reference": pref})
+                    if ph is None:
                         break
-                    day_apps += _parse_results_table(kw_html, base_url, council_name)
+                    day_apps += _parse_results_table(ph, base_url, council_name)
+                    if _is_cut(ph):
+                        for area in await _area_options(page, base_url, council_name):
+                            ah = await _run_search(page, base_url, council_name, d_str, d_str,
+                                                   {"reference": pref, "area": area})
+                            if ah is None:
+                                continue
+                            day_apps += _parse_results_table(ah, base_url, council_name)
+                            if _is_cut(ah):
+                                _log(council_name, f"⚠ {d_str} {pref}/{area}: still cut off")
                     await asyncio.sleep(1.0)
             for a in day_apps:
                 if not a.get("submitted_date"):
