@@ -275,10 +275,11 @@ async def geocode(postcodes: list[str]) -> dict:
 
 
 # ---------------------------------------------------------------------------
-async def scrape(browser: Browser, council_name: str, base_url: str, days_back: int) -> list[dict]:
-    context = await browser.new_context(**CONTEXT_OPTIONS)
-    page = await context.new_page()
+_TRUNC_RE = re.compile(r"First\s+(\d+)\s+results?\s+shown,\s+there\s+are\s+(\d+)\s+in\s+total", re.I)
 
+
+async def _run_search(page, base_url: str, council_name: str, from_str: str, to_str: str) -> Optional[str]:
+    """Open the search page, fill the received-date range, submit, return the results HTML (None on failure)."""
     try:
         await page.goto(f"{base_url}/OcellaWeb/planningSearch", wait_until="domcontentloaded", timeout=45_000)
         try:
@@ -287,29 +288,15 @@ async def scrape(browser: Browser, council_name: str, base_url: str, days_back: 
             pass
     except Exception as e:
         _log(council_name, f"⚠ Could not load search page: {e}")
-        await context.close()
-        return []
-
-    today = date.today()
-    start = today - timedelta(days=days_back)
-    from_str = start.strftime("%d-%m-%y")
-    to_str = today.strftime("%d-%m-%y")
-
+        return None
     try:
         await page.fill("#receivedFrom", from_str, timeout=5_000)
         await page.fill("#receivedTo", to_str, timeout=5_000)
     except Exception as e:
         _log(council_name, f"⚠ Could not fill date fields: {e}")
-        await context.close()
-        return []
-
+        return None
     try:
-        # REAL, CONFIRMED FIX: the real search button is an
-        # <input type="submit" value="Search">, and an unscoped
-        # "button:has-text('Search')" selector matched an unrelated
-        # element elsewhere on the page — scoping specifically to the
-        # form containing the date fields just filled, same proven
-        # pattern as the "Search/Advanced" family's own Cherwell fix.
+        # scoped to the form holding the date fields (an unscoped "Search" selector matched another element)
         form_with_dates = page.locator("form").filter(has=page.locator("#receivedFrom"))
         search_btn = form_with_dates.locator("button:has-text('Search')")
         if await search_btn.count() == 0:
@@ -317,27 +304,60 @@ async def scrape(browser: Browser, council_name: str, base_url: str, days_back: 
         await search_btn.first.click(timeout=5_000)
     except Exception as e:
         _log(council_name, f"⚠ Could not click search button: {e}")
-        await context.close()
-        return []
-
+        return None
     try:
         await page.wait_for_load_state("networkidle", timeout=15_000)
     except PlaywrightTimeout:
         pass
     await asyncio.sleep(1)
+    return await page.content()
 
-    html = await page.content()
+
+async def scrape(browser: Browser, council_name: str, base_url: str, days_back: int) -> list[dict]:
+    context = await browser.new_context(**CONTEXT_OPTIONS)
+    page = await context.new_page()
+
+    today = date.today()
+    start = today - timedelta(days=days_back)
+
+    html = await _run_search(page, base_url, council_name, start.strftime("%d-%m-%y"), today.strftime("%d-%m-%y"))
+    if html is None:
+        await context.close()
+        return []
     apps = _parse_results_table(html, base_url, council_name)
-    _log(council_name, f"Found {len(apps)} real application(s) within {days_back} days")
+    m = _TRUNC_RE.search(BeautifulSoup(html, "html.parser").get_text(" ", strip=True))
+    truncated = bool(m and int(m.group(2)) > int(m.group(1)))
+    no_dates = bool(apps) and not any(a.get("submitted_date") for a in apps)
 
-    # Honest, real flag: pagination has never actually been observed
-    # on this platform — if a suspiciously round or large number of
-    # results comes back, worth a manual look rather than silently
-    # trusting it's complete.
-    if len(apps) >= 100:
-        _log(council_name, f"⚠ {len(apps)} results found — this platform's real "
-             f"pagination behaviour (if any) has never been confirmed; worth "
-             f"a manual check that this is genuinely the complete set")
+    # 2026-12-04 (Havering): its results table has NO Received column (so every row had a null date) and it only shows
+    # the first few matches ("First 6 results shown, there are 60 in total"). Either way, search one day at a time:
+    # each day's rows are then complete, and the day searched IS the received date.
+    if truncated or no_dates:
+        _log(council_name, f"Searching day by day ({'results truncated: ' + m.group(0) if truncated else 'no Received column'})")
+        by_ref: dict[str, dict] = {}
+        for n in range(days_back + 1):
+            if should_stop():
+                _log(council_name, "⚠ Time budget reached, stopping the day-by-day search")
+                break
+            day = today - timedelta(days=n)
+            d_str = day.strftime("%d-%m-%y")
+            day_html = await _run_search(page, base_url, council_name, d_str, d_str)
+            if day_html is None:
+                continue
+            day_apps = _parse_results_table(day_html, base_url, council_name)
+            dm = _TRUNC_RE.search(BeautifulSoup(day_html, "html.parser").get_text(" ", strip=True))
+            if dm and int(dm.group(2)) > int(dm.group(1)):
+                _log(council_name, f"⚠ {d_str}: only {dm.group(1)} of {dm.group(2)} shown; the rest cannot be read")
+            for a in day_apps:
+                if not a.get("submitted_date"):
+                    a["submitted_date"] = day.isoformat()
+                by_ref.setdefault(a["reference"], a)
+            await asyncio.sleep(1.5)
+        apps = list(by_ref.values())
+
+    _log(council_name, f"Found {len(apps)} real application(s) within {days_back} days")
+    if len(apps) >= 100 and not (truncated or no_dates):
+        _log(council_name, f"⚠ {len(apps)} results found; pagination behaviour unconfirmed, worth a manual check")
 
     await context.close()
     return apps
