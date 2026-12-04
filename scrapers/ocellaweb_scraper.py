@@ -53,7 +53,7 @@ CONTEXT_OPTIONS = {
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "")
-MAX_MINUTES  = int(os.environ.get("MAX_MINUTES", "15"))
+MAX_MINUTES  = int(os.environ.get("MAX_MINUTES", "30"))
 CONCURRENCY  = int(os.environ.get("CONCURRENCY", "1"))
 DAYS_BACK    = int(os.environ.get("DAYS_BACK", "30"))
 RECHECK_LIMIT = int(os.environ.get("RECHECK_LIMIT", "50"))
