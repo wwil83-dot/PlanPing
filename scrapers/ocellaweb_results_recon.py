@@ -28,7 +28,7 @@ CONTEXT_OPTIONS = {
     "ignore_https_errors": True,
 }
 
-URL = "https://planning.great-yarmouth.gov.uk/OcellaWeb/planningSearch"
+URL = "https://development.havering.gov.uk/OcellaWeb/planningSearch"
 
 
 async def main():
@@ -52,7 +52,7 @@ async def main():
             return
 
         today = date.today()
-        start = today - timedelta(days=60)  # real, wide window to
+        start = today - timedelta(days=14)  # real, wide window to
                                               # maximise the chance of
                                               # real results existing
         # REAL, CONFIRMED format from the page's own text: DD-MM-YY
@@ -120,6 +120,28 @@ async def main():
                 print(f"  Table {i}: class={t.get('class')} id={t.get('id')} {len(rows)} rows")
                 print(f"    Header: {rows[0]}")
                 print(f"    First data row: {rows[1]}")
+
+        # HAVERING DATE CHECK: compact header + first rows, then one detail page
+        print("\n=== HAVERING DATE CHECK ===")
+        for t in tables:
+            rws = t.find_all("tr")
+            if len(rws) > 1:
+                print("HEADERS:", [c.get_text(" ", strip=True) for c in rws[0].find_all(["th", "td"])])
+                for r in rws[1:4]:
+                    print("ROW:", [c.get_text(" ", strip=True)[:60] for c in r.find_all("td")])
+                break
+        try:
+            first_link = soup.select_one("table a[href*='planningDetails']")
+            if first_link:
+                href = first_link["href"]
+                durl = href if href.startswith("http") else "https://development.havering.gov.uk/OcellaWeb/" + href.lstrip("/")
+                print("DETAIL URL:", durl)
+                await page.goto(durl, wait_until="domcontentloaded", timeout=45_000)
+                await asyncio.sleep(2)
+                dtxt = await page.locator("body").inner_text()
+                print("DETAIL TEXT (first 1800 chars):\n" + dtxt[:1800])
+        except Exception as e:
+            print("detail fetch error:", e)
 
         # Real, direct check for any pagination-suggestive text/links
         pagination_hints = await page.evaluate("""() => {
