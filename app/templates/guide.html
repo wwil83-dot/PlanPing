@@ -2,9 +2,8 @@
 {% block title %}{{ guide.title }} | PlanFind Guides{% endblock %}
 {% block head_extra %}
 <meta name="description" content="{{ guide.summary }}">
-<link rel="canonical" href="https://planfind.co.uk/guides/{{ guide.slug }}">
 <script type="application/ld+json">
-{{ {"@context":"https://schema.org","@type":"Article","headline":guide.title,"description":guide.summary,"author":{"@type":"Organization","name":"PlanFind"},"publisher":{"@type":"Organization","name":"PlanFind"},"mainEntityOfPage":"https://planfind.co.uk/guides/" ~ guide.slug} | tojson }}
+{{ {"@context":"https://schema.org","@type":"Article","headline":guide.title,"description":guide.summary,"author":{"@type":"Organization","name":"PlanFind"},"publisher":{"@type":"Organization","name":"PlanFind"},"mainEntityOfPage":"https://www.planfind.co.uk/guides/" ~ guide.slug} | tojson }}
 </script>
 <style>
   .gd-layout { max-width: 1040px; margin: 0 auto; padding: 2rem 1rem 3rem; display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 2.5rem; align-items: start; }
