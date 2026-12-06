@@ -627,6 +627,9 @@ async def street_history(request: Request, q: Optional[str] = None):
     })
 
 
+APP_NOINDEX_AFTER_DAYS = None  # 2026-12-06: OFF. Application pages are the main source of search clicks, so none are noindexed. Set a number of days to noindex old pages with no AI summary
+
+
 @app.get("/application/{app_id}", response_class=HTMLResponse)
 async def application_detail(request: Request, app_id: int):
     async with get_db() as db:
@@ -649,10 +652,16 @@ async def application_detail(request: Request, app_id: int):
             )
             neighbours = [n for n in nearby if n["id"] != app_id][:20]
 
+    # 2026-12-06 (SEO): old applications with no AI summary are thin pages Google has been declining to index; keep them
+    # reachable but ask Google not to index them. Recent ones and any with a summary stay indexable.
+    _sub = app_data.get("submitted_date")
+    _thin = (APP_NOINDEX_AFTER_DAYS is not None and not app_data.get("ai_summary")
+             and (_sub is None or _sub < date.today() - timedelta(days=APP_NOINDEX_AFTER_DAYS)))
     return render("application.html", {
         "request": request,
         "app": app_data,
         "neighbours": neighbours,
+        "noindex": _thin,
     })
 
 
@@ -1354,11 +1363,41 @@ async def sitemap_applications(n: int):
     return PlainTextResponse(content="\n".join(parts), media_type="application/xml")
 
 
+_sitemap_town_cache = {"at": 0.0, "rows": []}
+
+
+async def _sitemap_active_towns(db) -> list:
+    """2026-12-06 (SEO): only towns in a ~3.5 mile grid cell holding at least TOWN_SITEMAP_MIN_CELL applications from the
+    last 30 days. One grouped query over the lat/lng index, cached for 6 hours. On failure returns the last good list."""
+    import time as _t
+    if _sitemap_town_cache["rows"] and _t.time() - _sitemap_town_cache["at"] < 6 * 3600:
+        return _sitemap_town_cache["rows"]
+    try:
+        rows = await asyncio.wait_for(db.fetch("""
+            WITH c AS (
+                SELECT floor(lat / 0.05) AS la, floor(lng / 0.08) AS lo, COUNT(*) AS n
+                FROM planning_applications
+                WHERE lat IS NOT NULL AND lng IS NOT NULL
+                  AND submitted_date >= CURRENT_DATE - INTERVAL '30 days'
+                GROUP BY 1, 2
+                HAVING COUNT(*) >= $1
+            )
+            SELECT t.slug
+            FROM towns t
+            JOIN c ON c.la = floor(t.lat / 0.05) AND c.lo = floor(t.lng / 0.08)
+        """, TOWN_SITEMAP_MIN_CELL), timeout=20)
+    except Exception:
+        return _sitemap_town_cache["rows"]
+    _sitemap_town_cache["rows"] = rows
+    _sitemap_town_cache["at"] = _t.time()
+    return rows
+
+
 @app.get("/sitemap-pages.xml")
 async def sitemap_pages():
     async with get_db() as db:
         councils = await _get_cached_councils_with_counts(db)
-        towns = await db.fetch("SELECT slug FROM towns")
+        towns = await _sitemap_active_towns(db)
         guides = await db.fetch("SELECT slug FROM guides")
 
     # Only real, genuinely covered councils - matching the same
@@ -1502,6 +1541,8 @@ async def coverage_gaps(request: Request):
 
 TOWN_RADIUS_MILES = 3.0
 TOWN_DAYS_BACK = 30
+TOWN_MIN_APPS_INDEX = 5       # 2026-12-06 (SEO): a town page needs at least this many recent applications to be indexed
+TOWN_SITEMAP_MIN_CELL = 12    # sitemap uses a cheap grid count, set higher than the page rule so listed towns pass it
 
 
 @app.get("/towns", response_class=HTMLResponse)
@@ -1635,6 +1676,10 @@ async def town_page(request: Request, slug: str, radius: float = TOWN_RADIUS_MIL
         "coverage": coverage,
         "intro": (None if (keyword or status or app_type or date_from_parsed or date_to_parsed)
                   else _town_intro(town["name"], town["county"] or "", applications, radius, days)),
+        # 2026-12-06 (SEO): filtered views and places with few recent applications are near-duplicates of their neighbours
+        "noindex": bool(keyword or status or app_type or date_from_parsed or date_to_parsed
+                        or radius != TOWN_RADIUS_MILES or days != TOWN_DAYS_BACK
+                        or len(applications) < TOWN_MIN_APPS_INDEX),
     })
 
 
@@ -1824,6 +1869,9 @@ async def api_towns(q: str = ""):
     return JSONResponse(matches, headers=headers)
 
 
+PROF_MIN_RESULTS_INDEX = 3   # 2026-12-06 (SEO): town/trade views with fewer results than this are noindexed
+
+
 @app.get("/find-a-professional", response_class=HTMLResponse)
 async def find_a_professional(request: Request, trade: Optional[str] = None, town: Optional[str] = None,
                                 keyword: Optional[str] = None, page: int = 1):
@@ -1883,8 +1931,18 @@ async def find_a_professional(request: Request, trade: Optional[str] = None, tow
         if p.get("lat") is not None and p.get("lng") is not None
     ]
 
+    # 2026-12-06 (SEO): filtered views with few or no results are thin; keyword searches are never indexed. A town or trade view
+    # canonicalises to itself, so ?town=X&utm=... style variants collapse onto one URL.
+    _noindex = bool(has_filter and (keyword or total_count < PROF_MIN_RESULTS_INDEX or page > 1))
+    _canon = "https://www.planfind.co.uk/find-a-professional"
+    if not keyword and (trade or town):
+        from urllib.parse import urlencode as _ue
+        _q = {k: v for k, v in (("trade", trade), ("town", town)) if v}
+        _canon += "?" + _ue(_q)
     return render("find_a_professional.html", {
         "request": request,
+        "noindex": _noindex,
+        "canonical_url": _canon,
         "professionals": professionals,
         "total": len(professionals),
         "map_markers": map_markers,
