@@ -2001,8 +2001,11 @@ IDOX_COUNCILS = [
      "https://newplanningaccess.eastriding.gov.uk/newplanningaccess",
      "weekly"),
 
+    # 2026-12-08: the monthly list never produced results on this portal ("Nothing loaded - title: 'Monthly List'"); its weekly
+    # list page (Weekly/Monthly Lists tab) works in a normal browser, so read that instead.
     ("Stafford Borough Council",
-     "https://www12.staffordbc.gov.uk/online-applications"),
+     "https://www12.staffordbc.gov.uk/online-applications",
+     "weekly"),
 
     ("Lichfield District Council",
      "https://planning.lichfielddc.gov.uk/online-applications"),
@@ -2186,4 +2189,4 @@ ON CONFLICT (name) DO UPDATE SET
 """
 
 if __name__ == "__main__":
-    print(INSERT_SQL)
+    print(INSERT_SQL)

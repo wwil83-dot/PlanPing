@@ -867,6 +867,7 @@ class IdoxPortal:
         self.base_url = base_url.rstrip("/")
         self.db_council_id = db_council_id   # ← locked to this portal, immune to concurrency
         self.use_weekly_list = use_weekly_list
+        self._weekly_form_used = False
         # ADDED 2026-08-27 — real, confirmed need: Greater Cambridge's
         # shared portal serves BOTH Cambridge City and South
         # Cambridgeshire from one real system, with a genuine
@@ -974,6 +975,9 @@ class IdoxPortal:
                 # causes ERR_CONNECTION_TIMED_OUT on many servers).
                 # Daily cron covers the rolling 14-day window across consecutive runs.
                 apps = await self._scrape_week(page, week_offset=0, budget_minutes=budget_minutes)
+                if self._weekly_form_used:
+                    # the form's dropdown makes last week safe to read as well (the weekNum URL parameter is not)
+                    apps += await self._scrape_week(page, week_offset=1, budget_minutes=budget_minutes)
                 today_str = date.today().isoformat()
                 for app in apps:
                     if not app.get("submitted_date"):
@@ -1423,6 +1427,41 @@ class IdoxPortal:
             self._log(f"Fallback total across {page_num} pages: {len(all_apps)}")
         return all_apps
 
+    async def _week_via_form(self, page: Page, week_offset: int) -> bool:
+        """Open search.do?action=weeklyList, pick the week by its position in the dropdown, leave "Validated in this week"
+        selected, press Search and wait for results. Returns True when a results (or no-results) page is showing."""
+        try:
+            await pace_request()
+            await goto_with_backoff(
+                page, f"{self.base_url}/search.do?action=weeklyList&searchType=Application",
+                self.council_name, timeout=45_000)
+            # the week dropdown is the select whose options look like "07 Dec 2026"
+            sel = await page.evaluate("""() => {
+                for (const s of document.querySelectorAll('select')) {
+                    const t = (s.options[0] && s.options[0].text) || '';
+                    if (/\\d{1,2}\\s+[A-Za-z]{3}\\s+\\d{4}/.test(t)) return s.id ? '#' + s.id : "select[name='" + s.name + "']";
+                }
+                return null;
+            }""")
+            if not sel:
+                self._log("⚠ Weekly form: no week dropdown found")
+                return False
+            n_opts = await page.locator(f"{sel} option").count()
+            if week_offset >= n_opts:
+                self._log(f"⚠ Weekly form: only {n_opts} weeks offered, week -{week_offset} not available")
+                return False
+            await page.select_option(sel, index=week_offset)
+            btn = page.locator(f"form:has({sel}) input[type='submit'], form:has({sel}) button[type='submit']").first
+            await btn.click(timeout=15_000)
+            await page.wait_for_selector(
+                "ul.searchresults, #searchResultsContainer, .searchresults, .no-results, #searchResultsForm",
+                timeout=30_000,
+            )
+            return True
+        except Exception as e:
+            self._log(f"⚠ Weekly form route failed (week -{week_offset}): {str(e)[:100]}")
+            return False
+
     async def _scrape_week(self, page: Page, week_offset: int = 0,
                             budget_minutes: Optional[float] = None) -> list[dict]:
         """Scrape a weekly list page for portals that don't support monthly lists.
@@ -1449,26 +1488,30 @@ class IdoxPortal:
             # weekNum counts back from the current week
             weekly_url += f"&searchCriteria.weekNum={week_offset}"
 
+        direct_ok = False
         try:
-            response = await goto_with_backoff(page, weekly_url, self.council_name, timeout=45_000)
-        except PlaywrightTimeout:
-            self._log(f"⚠ Page load timeout (week -{week_offset})")
-            return []
-        except Exception as e:
-            self._log(f"⚠ Navigation error: {e}")
-            return []
-
-        # Wait for results
-        try:
+            if self._weekly_form_used:
+                raise RuntimeError("direct route already failed for this portal")  # skip straight to the form
+            await goto_with_backoff(page, weekly_url, self.council_name, timeout=45_000)
             await page.wait_for_selector(
                 "ul.searchresults, #searchResultsContainer, .searchresults, "
                 ".no-results, #searchResultsForm",
                 timeout=25_000,
             )
+            direct_ok = True
         except PlaywrightTimeout:
-            title = await _diagnose_results_timeout(page, self.council_name)
-            self._log(f"⚠ Results timeout — title: '{title[:60]}'")
-            return []
+            self._log(f"⚠ Direct weekly page timed out (week -{week_offset}) - trying the search form")
+        except Exception as e:
+            if not self._weekly_form_used:
+                self._log(f"⚠ Direct weekly page failed ({str(e)[:80]}) - trying the search form")
+
+        if not direct_ok:
+            # 2026-12-08 (Stafford): some portals only show the weekly results after the weekly search form has been
+            # submitted - opening weeklyListResults.do directly gives "Server Problem". Submit the form, choosing the
+            # week from its dropdown (first option = current week, next = last week, ...).
+            if not await self._week_via_form(page, week_offset):
+                return []
+            self._weekly_form_used = True
 
         # Collect all pages (same logic as _scrape_month)
         all_apps: list[dict] = []
