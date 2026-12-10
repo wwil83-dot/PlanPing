@@ -396,11 +396,22 @@ async def padded(client, a: date, b: date):
     """Re-fetch a window that would not decode inside a wider one (bigger replies decode more reliably), keep only the cases whose
     latestDate lies in a..b, and verify with /caseCounts for both the wide and the narrow window. -> (recs, stats, declared, expected) or None."""
     today = datetime.now(timezone.utc).date()
+    # Windows to try, in order. The first two reach forwards (capped at today); the rest END ON the day itself and reach backwards, so
+    # they leave out whichever later day is spoiling the reply (2026-12-10: 12-07 and 12-09 failed in every window that reached
+    # forwards past them, and the character-set guess depends on what else is in the reply).
+    shapes = []
     for pad in (7, 14):
+        b2 = min(b + timedelta(days=pad), today)
+        shapes.append((a - timedelta(days=2 * pad - (b2 - b).days), b2))   # near today the window grows backwards instead
+    for back in (1, 3, 7, 14):
+        shapes.append((a - timedelta(days=back), b))
+    seen = set()
+    for a2, b2 in shapes:
+        if (a2, b2) in seen:
+            continue
+        seen.add((a2, b2))
         if minutes() > MAX_MINUTES:
             return None
-        b2 = min(b + timedelta(days=pad), today)
-        a2 = a - timedelta(days=2 * pad - (b2 - b).days)      # near today the window grows backwards instead
         try:
             recs, st, declared = decode_cases(await fetch(client, f"{API_BASE}/cases/everywhere?dateFrom={day_ms(a2)}&dateTo={day_ms(b2)}&sort=1"))
         except Exception as e:
