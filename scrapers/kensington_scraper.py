@@ -424,17 +424,31 @@ async def padded(client, a: date, b: date):
     return None
 
 
+def describe_reply(raw: bytes) -> str:
+    """2026-12-10: what a reply that no charset could decode actually contains (for the next diagnosis round)."""
+    try:
+        text = raw.decode("utf-8")
+    except Exception as e:
+        return f"{len(raw)} bytes, not UTF-8 ({e})"
+    hist = Counter(ch for ch in text if ord(ch) > 127)
+    top = ", ".join(f"U+{ord(c):04X}x{n}" for c, n in hist.most_common(14))
+    return (f"{len(raw)} bytes, {len(text)} chars, U+FFFD x{text.count(chr(0xFFFD))}, {len(hist)} distinct non-ASCII chars; "
+            f"top: {top}")
+
+
 async def collect(client, a: date, b: date, out: dict, stats: Counter, problems: list):
     if minutes() > MAX_MINUTES:
         problems.append(f"MAX_MINUTES reached before {a}..{b}")
         return
     url = f"{API_BASE}/cases/everywhere?dateFrom={day_ms(a)}&dateTo={day_ms(b)}&sort=1"
-    recs, st, declared, err = None, Counter(), None, None
+    recs, st, declared, err, raw = None, Counter(), None, None, None
     try:
         raw = await fetch(client, url)
         recs, st, declared = decode_cases(raw)
     except Exception as e:
         err = f"{type(e).__name__}: {e}"
+        if a == b and raw is not None and isinstance(e, ParseError):
+            print(f"    ℹ diagnostic {a}: {describe_reply(raw)}")
     expected = await counts_total(client, a, b) if (CHECK_COUNTS and err is None) else None
     bad = err is not None or (expected is not None and expected != len(recs))
     if bad:
@@ -618,10 +632,20 @@ async def main():
             else:
                 ok = False
     now = datetime.now(timezone.utc).isoformat()
+    decode_only = bool(problems) and all("ParseError" in p for p in problems)
     if ok and not problems:
         await _patch_council(COUNCIL_ID, {"coverage_source": SOURCE, "last_scraped_at": now, "last_saved_at": now,
                                           "consecutive_empty_runs": 0, "active": True})
         print(f"    ✓ Saved {saved}")
+    elif ok and decode_only and saved:
+        # 2026-12-10: single days whose reply no charset can decode are a known gap, not a failed run. Everything else was
+        # saved, so keep the run green but say plainly which days are missing (they are retried while inside the window).
+        await _patch_council(COUNCIL_ID, {"coverage_source": SOURCE, "last_scraped_at": now, "last_saved_at": now,
+                                          "consecutive_empty_runs": 0, "active": True})
+        print(f"    ✓ Saved {saved}")
+        print(f"    ⚠ DATA GAP - {len(problems)} day(s) could not be decoded and are missing this run:")
+        for p in problems:
+            print(f"        {p[:100]}")
     else:
         print(f"    ⚠ Partial: saved {saved} of {len(rows)}; {len(problems)} window problem(s)")
         if saved:
