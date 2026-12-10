@@ -53,6 +53,11 @@ COUNCIL_ID = int(os.environ.get("KENSINGTON_COUNCIL_ID", "45") or 45)
 DAYS_BACK = int(os.environ.get("DAYS_BACK", "30"))
 SLICE_DAYS = int(os.environ.get("SLICE_DAYS", "14"))
 CHECK_COUNTS = os.environ.get("CHECK_COUNTS", "1") == "1"
+# 2026-12-10: ScraperAPI credits ran out mid-month after two 120-day backfills. The run now stops by itself at MAX_CREDITS (default 400, a
+# nightly run uses ~140) or the moment ScraperAPI says the plan is used up, and extra tries for an undecodable day are capped.
+MAX_CREDITS = int(os.environ.get("MAX_CREDITS", "400") or 400)
+PAD_TRIES = int(os.environ.get("PAD_TRIES", "3") or 3)
+CREDITS_STOP = {"why": None}
 MAX_MINUTES = float(os.environ.get("MAX_MINUTES", "20"))
 DRY_RUN = os.environ.get("DRY_RUN", "1") == "1"
 SOURCE = "kensington_scraper"
@@ -75,6 +80,10 @@ def minutes() -> float:
 # ---------------------------------------------------------------------------
 class ParseError(ValueError):
     pass
+
+
+class CreditsStop(RuntimeError):
+    """ScraperAPI credits are used up (or the local MAX_CREDITS cap was reached): stop making calls."""
 
 
 # ScraperAPI does not always decode with Windows-1252: it seems to guess the charset per reply (a run of ordinary-looking
@@ -364,6 +373,11 @@ def day_ms(d: date) -> int:
 
 async def fetch(client: httpx.AsyncClient, url: str, tries: int = 4) -> bytes:
     last = None
+    if CREDITS_STOP["why"]:
+        raise CreditsStop(CREDITS_STOP["why"])
+    if CREDITS["credits"] + 10 > MAX_CREDITS:
+        CREDITS_STOP["why"] = f"local cap of {MAX_CREDITS} ScraperAPI credits reached for this run"
+        raise CreditsStop(CREDITS_STOP["why"])
     for n in range(tries):
         try:
             r = await client.get(SA_URL, params={"api_key": SA_KEY, "url": url, "country_code": "gb"})
@@ -374,8 +388,13 @@ async def fetch(client: httpx.AsyncClient, url: str, tries: int = 4) -> bytes:
             if r.status_code == 200:
                 return r.content
             last = f"HTTP {r.status_code}: {r.text[:120]!r}"
+            if r.status_code == 403 and "exhausted" in r.text.lower():
+                CREDITS_STOP["why"] = "ScraperAPI says the monthly credits are used up"
+                raise CreditsStop(CREDITS_STOP["why"])
             if r.status_code in (400, 401, 403):
                 break
+        except CreditsStop:
+            raise
         except Exception as e:
             last = f"{type(e).__name__}: {str(e)[:120]}"
         await asyncio.sleep(2 + 3 * n)
@@ -387,6 +406,8 @@ async def counts_total(client, a: date, b: date) -> Optional[int]:
         raw = await fetch(client, f"{API_BASE}/caseCounts/everywhere?dateFrom={day_ms(a)}&dateTo={day_ms(b)}&sort=1")
         j = json.loads(raw.decode("utf-8"))
         return int(j["Applications"]) + int(j["Decisions"]) + int(j["Appeals"])
+    except CreditsStop:
+        raise
     except Exception as e:
         print(f"    ⚠ caseCounts failed for {a}..{b}: {e}")
         return None
@@ -399,21 +420,26 @@ async def padded(client, a: date, b: date):
     # Windows to try, in order. The first two reach forwards (capped at today); the rest END ON the day itself and reach backwards, so
     # they leave out whichever later day is spoiling the reply (2026-12-10: 12-07 and 12-09 failed in every window that reached
     # forwards past them, and the character-set guess depends on what else is in the reply).
-    shapes = []
-    for pad in (7, 14):
+    def fwd(pad):
         b2 = min(b + timedelta(days=pad), today)
-        shapes.append((a - timedelta(days=2 * pad - (b2 - b).days), b2))   # near today the window grows backwards instead
-    for back in (1, 3, 7, 14):
-        shapes.append((a - timedelta(days=back), b))
+        return (a - timedelta(days=2 * pad - (b2 - b).days), b2)     # near today the window grows backwards instead
+    shapes = [(a - timedelta(days=1), b), fwd(7), (a - timedelta(days=3), b), fwd(14),
+              (a - timedelta(days=7), b), (a - timedelta(days=14), b)]
     seen = set()
+    tried = 0
     for a2, b2 in shapes:
         if (a2, b2) in seen:
             continue
         seen.add((a2, b2))
+        if tried >= PAD_TRIES or CREDITS_STOP["why"]:
+            return None
+        tried += 1
         if minutes() > MAX_MINUTES:
             return None
         try:
             recs, st, declared = decode_cases(await fetch(client, f"{API_BASE}/cases/everywhere?dateFrom={day_ms(a2)}&dateTo={day_ms(b2)}&sort=1"))
+        except CreditsStop:
+            return None
         except Exception as e:
             print(f"    ⚠ padded {a2}..{b2}: {type(e).__name__}: {e}")
             continue
@@ -448,6 +474,8 @@ def describe_reply(raw: bytes) -> str:
 
 
 async def collect(client, a: date, b: date, out: dict, stats: Counter, problems: list):
+    if CREDITS_STOP["why"]:
+        return
     if minutes() > MAX_MINUTES:
         problems.append(f"MAX_MINUTES reached before {a}..{b}")
         return
@@ -456,11 +484,16 @@ async def collect(client, a: date, b: date, out: dict, stats: Counter, problems:
     try:
         raw = await fetch(client, url)
         recs, st, declared = decode_cases(raw)
+    except CreditsStop:
+        return
     except Exception as e:
         err = f"{type(e).__name__}: {e}"
         if a == b and raw is not None and isinstance(e, ParseError):
             print(f"    ℹ diagnostic {a}: {describe_reply(raw)}")
-    expected = await counts_total(client, a, b) if (CHECK_COUNTS and err is None) else None
+    try:
+        expected = await counts_total(client, a, b) if (CHECK_COUNTS and err is None) else None
+    except CreditsStop:
+        return
     bad = err is not None or (expected is not None and expected != len(recs))
     if bad:
         why = err or f"parsed {len(recs)} but /caseCounts says {expected}"
@@ -604,6 +637,12 @@ async def main():
             print("   ", {k: v for k, v in r.items() if not k.startswith("_")})
         print("\nDRY_RUN: nothing written.")
         return
+    if CREDITS_STOP["why"]:
+        print(f"    ℹ STOPPED EARLY: {CREDITS_STOP['why']} - the windows not yet read are missing from this run "
+              f"(credits used this run: {CREDITS['credits']}).")
+        if not rows:
+            print("    ℹ nothing saved and nothing marked as failed; this is not an error. Raise MAX_CREDITS or wait for the monthly reset.")
+            return
     if not rows:
         print("    ✗ nothing found - not saving")
         await _patch_council(COUNCIL_ID, {"last_scraped_at": datetime.now(timezone.utc).isoformat()})
