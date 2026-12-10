@@ -1026,9 +1026,13 @@ class IdoxPortal:
         finally:
             await context.close()
 
+        # 2026-12-10: weekly-list portals list applications by the week they were VALIDATED, and the received date can be weeks
+        # earlier (Stafford: 12 of 19 were received before the cutoff, so only 7 were kept). Those are new to the public register,
+        # so keep every application the weekly list returns.
         recent = [
             a for a in all_apps
-            if not a.get("submitted_date")
+            if self.use_weekly_list
+            or not a.get("submitted_date")
             or a["submitted_date"] >= cutoff.isoformat()
             or a.get("reference") in pending_refs
         ]
