@@ -53,10 +53,10 @@ COUNCIL_ID = int(os.environ.get("KENSINGTON_COUNCIL_ID", "45") or 45)
 DAYS_BACK = int(os.environ.get("DAYS_BACK", "30"))
 SLICE_DAYS = int(os.environ.get("SLICE_DAYS", "14"))
 CHECK_COUNTS = os.environ.get("CHECK_COUNTS", "1") == "1"
-# 2026-12-10: ScraperAPI credits ran out mid-month after two 120-day backfills. The run now stops by itself at MAX_CREDITS (default 400, a
-# nightly run uses ~140) or the moment ScraperAPI says the plan is used up, and extra tries for an undecodable day are capped.
-MAX_CREDITS = int(os.environ.get("MAX_CREDITS", "400") or 400)
-PAD_TRIES = int(os.environ.get("PAD_TRIES", "3") or 3)
+# 2026-12-10: ScraperAPI credits ran out mid-month after two 120-day backfills. The run now stops by itself at MAX_CREDITS (default 80, a
+# normal nightly run uses ~20) or the moment ScraperAPI says the plan is used up, and extra tries for an undecodable day are capped.
+MAX_CREDITS = int(os.environ.get("MAX_CREDITS", "80") or 80)      # free ScraperAPI plan = 1,000 credits a month; a normal nightly uses ~20
+PAD_TRIES = int(os.environ.get("PAD_TRIES", "2") or 2)
 CREDITS_STOP = {"why": None}
 MAX_MINUTES = float(os.environ.get("MAX_MINUTES", "20"))
 DRY_RUN = os.environ.get("DRY_RUN", "1") == "1"

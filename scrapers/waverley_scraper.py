@@ -339,8 +339,20 @@ async def main():
         except Exception as e:
             print(f"    ⚠ start page failed ({e}); trying the API anyway")
         await asyncio.sleep(1)
-        valid = await sweep(client, "valid", d_from, today)
-        decided = await sweep(client, "decided", d_from, today)
+        try:
+            valid = await sweep(client, "valid", d_from, today)
+            decided = await sweep(client, "decided", d_from, today)
+        except RuntimeError as e:
+            if "unavailable" not in str(e):
+                raise
+            # 2026-12-12: the council's own server answered HTTP 500 to every attempt (portal side, not ours). Nothing was read or
+            # written, and the 14-day window means the next healthy run fills the gap, so this is information, not a failed run.
+            print(f"    ℹ COUNCIL SERVER ERROR: {e} - nothing saved this run; it is retried on the next run. "
+                  f"Check {BASE}/planning/search-applications in a browser if this lasts several days.")
+            print("\n" + "=" * 50)
+            print(f"Finished in {(time.monotonic() - START) / 60:.1f} minutes")
+            print("Applications saved: 0")
+            return
 
     apps = merge(valid, decided)
     only_decided = sum(1 for r in decided if r not in valid)
