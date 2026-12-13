@@ -1115,8 +1115,10 @@ IDOX_COUNCILS = [
     ("Basingstoke and Deane Borough Council",
      "https://publicaccess.basingstoke.gov.uk/online-applications"),
 
+    # 2026-12-13: monthly list returns "Nothing loaded"; the Weekly List form works in a normal browser, so read that (as Stafford).
     ("Rushmoor Borough Council",
-     "https://publicaccess.rushmoor.gov.uk/online-applications"),
+     "https://publicaccess.rushmoor.gov.uk/online-applications",
+     "weekly"),
 
     ("New Forest District Council",
      "https://planning.newforest.gov.uk/online-applications"),
