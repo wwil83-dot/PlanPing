@@ -1490,13 +1490,27 @@ class IdoxPortal:
             await page.select_option(sel, index=week_offset)
             btn = page.locator(f"form:has({sel}) input[type='submit'], form:has({sel}) button[type='submit']").first
             await btn.click(timeout=15_000)
-            await page.wait_for_selector(
-                "ul.searchresults, #searchResultsContainer, .searchresults, .no-results, #searchResultsForm",
-                timeout=30_000,
-            )
+            try:
+                await page.wait_for_selector(
+                    "ul.searchresults, #searchResultsContainer, .searchresults, .no-results, #searchResultsForm, "
+                    ".messagebox, text=/no results|no applications|not found/i",
+                    timeout=45_000,
+                )
+            except PlaywrightTimeout:
+                # 2026-12-14 (Rushmoor): a week with nothing in it may show a results page with none of the usual markers.
+                # If we have left the form page, treat it as a valid (empty) week instead of a failure.
+                if "weeklyList" in page.url and "Results" not in page.url:
+                    raise
+                self._log(f"ℹ Weekly form submitted (week -{week_offset}); results page has no known markers - treating as empty "
+                          f"(url {page.url[-60:]})")
             return True
         except Exception as e:
-            self._log(f"⚠ Weekly form route failed (week -{week_offset}): {str(e)[:100]}")
+            try:
+                _t = (await page.title())[:60]
+                _b = (await page.evaluate("document.body ? document.body.innerText.slice(0, 100) : ''")).replace("\n", " ")
+            except Exception:
+                _t = _b = "?"
+            self._log(f"⚠ Weekly form route failed (week -{week_offset}): {str(e)[:100]} | page '{_t}': {_b}")
             return False
 
     async def _scrape_week(self, page: Page, week_offset: int = 0,
