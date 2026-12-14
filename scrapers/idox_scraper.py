@@ -837,6 +837,21 @@ CONTEXT_OPTIONS = {
     "ignore_https_errors": True,
 }
 
+# 2026-12-14: some portals drop or refuse connections from the runner's datacentre address (Rushmoor: HTTP 403 direct, but all four
+# UK proxies load the real form after a short "Security Check" page). Councils listed in PROXY_COUNCILS go through the UK proxies in
+# IDOX_PROXY_URLS (comma list of http://user:pass@host:port; the same Webshare proxies the HTTP scraper uses). Unset = direct.
+PROXY_COUNCILS = {299, 263}   # 299 Rushmoor (tested), 263 North Somerset (502 / timeouts from the runner; same weekly list works in a browser)
+IDOX_PROXIES = [x.strip() for x in os.environ.get("IDOX_PROXY_URLS", "").split(",") if x.strip()]
+PROXY_BROWSER = None   # a second browser started in per-context proxy mode (a browser in that mode cannot make direct connections)
+
+
+def _idox_proxy_for(council_id: int):
+    u = urlparse(IDOX_PROXIES[council_id % len(IDOX_PROXIES)])
+    d = {"server": f"http://{u.hostname}:{u.port}"}
+    if u.username:
+        d["username"], d["password"] = u.username, u.password or ""
+    return d
+
 # ---------------------------------------------------------------------------
 # monthlyListResults.do?action=firstPage fallback — EXPLICIT ALLOWLIST ONLY.
 #
@@ -961,9 +976,27 @@ class IdoxPortal:
 
         all_apps: list[dict] = []
 
-        context: BrowserContext = await browser.new_context(**CONTEXT_OPTIONS)
+        _proxied = bool(PROXY_BROWSER) and self.db_council_id in PROXY_COUNCILS
+        if _proxied:
+            self._log_proxy = True
+            print(f"    [{self.council_name}] going through a UK proxy (this portal refuses the runner's address)")
+            context: BrowserContext = await PROXY_BROWSER.new_context(**CONTEXT_OPTIONS, proxy=_idox_proxy_for(self.db_council_id))
+        else:
+            context: BrowserContext = await browser.new_context(**CONTEXT_OPTIONS)
         try:
             page: Page = await context.new_page()
+            if _proxied:
+                # the portal shows a short "Security Check" page first and then redirects; let it pass before reading anything
+                try:
+                    await page.goto(f"{self.base_url}/search.do?action=weeklyList&searchType=Application",
+                                    wait_until="domcontentloaded", timeout=45_000)
+                    try:
+                        await page.wait_for_load_state("networkidle", timeout=20_000)
+                    except Exception:
+                        pass
+                    await asyncio.sleep(6)
+                except Exception as e:
+                    print(f"    [{self.council_name}] ⚠ proxy warm-up failed: {str(e)[:100]}")
             # Mask automation flags
             await page.add_init_script(
                 "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
@@ -2080,6 +2113,10 @@ async def main():
             args=BROWSER_ARGS,
         )
         print(f"Chromium launched: {browser.version}\n")
+        global PROXY_BROWSER
+        if IDOX_PROXIES and any(c in PROXY_COUNCILS for _, c in to_scrape):
+            PROXY_BROWSER = await pw.chromium.launch(headless=True, args=BROWSER_ARGS, proxy={"server": "per-context"})
+            print(f"Proxy browser started for councils {sorted(PROXY_COUNCILS)} ({len(IDOX_PROXIES)} proxies)\n")
 
         sem = asyncio.Semaphore(concurrency)
         # NOTE: the old pre-loop "if elapsed_minutes() >= budget - 3: skip"
