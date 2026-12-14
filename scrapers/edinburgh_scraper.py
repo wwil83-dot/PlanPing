@@ -37,6 +37,9 @@ HTTP_HEADERS = {
 }
 
 
+# Lower-case surnames of people who asked for their name to be removed. Matching applicants are stored without a name.
+REMOVED_NAMES = ("mcnairn",)
+
 def _log(msg: str) -> None:
     print(f"    [{COUNCIL_NAME}] {msg}")
 
@@ -292,7 +295,11 @@ async def main():
         if lat is None:
             fallback_count += 1
 
-        applicant_line = f"Applicant: {entry['applicant']}" if entry.get("applicant") else None
+        # 2026-12-14: removal request - these people's names must not be stored (the upsert would otherwise re-add them on every run).
+        _applicant = entry.get("applicant") or ""
+        if any(n in _applicant.lower() for n in REMOVED_NAMES):
+            _applicant = ""
+        applicant_line = f"Applicant: {_applicant}" if _applicant else None
         description_parts = [p for p in (entry.get("description"), applicant_line) if p]
 
         records.append({
