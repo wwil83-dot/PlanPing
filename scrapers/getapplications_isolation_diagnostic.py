@@ -1,115 +1,89 @@
 #!/usr/bin/env python3
 """
-PlanFind — getApplications diagnostic: isolation test (2026-09-01).
+PlanFind - getApplications 403 diagnostic (2026-12-14). Replaces the old isolation diagnostic; run it with the existing
+job `getapplications_isolation_diagnostic`.
 
-Real evidence to explain: the full 12-council run saved Liverpool
-cleanly (114 apps) then got HTTP 405 "Human Verification" on EVERY
-subsequent council — including Warrington, Newcastle, and Blackburn
-with Darwen, all three previously confirmed working for weeks. That
-pattern (first council clean, everything after it blocked) is
-consistent with a real, plausible mechanism: if this shared hosting
-vendor's bot detection operates at the PLATFORM level (not per-tenant
-— see getapplications_councils.py's own citation that Warrington's
-system "resembles the one used by Liverpool"), then one IP/browser
-session rapidly visiting MANY DIFFERENT council instances of the same
-shared platform in quick succession is a classic distributed-scraping
-fingerprint that centralized, cross-tenant security would specifically
-watch for — distinct from any single site's own per-tenant rate limit.
-Adding 7 new councils to this run (previously 4-5) may have crossed
-that threshold.
-
-This reuses the REAL, already-correct scraper logic directly (imports
-GetApplicationsPortal + process_council unchanged) rather than
-reimplementing anything, and runs two isolated tests:
-
-  TEST A: Liverpool + Warrington together, nothing else — matches the
-          original known-good pair size. If Warrington succeeds here,
-          that's strong evidence FOR the cross-domain-volume theory.
-
-  TEST B: Warrington ALONE, no Liverpool at all — rules out "session
-          tainted by visiting Liverpool first" as a confound. If
-          Warrington succeeds completely alone, that further isolates
-          the trigger to "how many DIFFERENT council domains visited
-          in one session," not something wrong with Warrington itself.
-
-Each test uses its own fresh browser instance (not sharing state
-between tests), matching a genuinely clean, independent run.
+Since 4 Dec every getApplications council answers HTTP 403 to the in-page weekly-list fetch. The scraper sends a fixed
+"Chrome/124" user agent, but the Chromium Playwright installs now is v151, so the user agent and the browser's own
+client-hint headers disagree - a classic bot-detection tell. This opens ONE council at a time, three ways, and prints
+what each way gets back, so we can see which (if any) is let through:
+  A  the scraper's current settings (fixed Chrome/124 user agent)
+  B  Playwright's own default user agent (matches the real browser version)
+  C  an explicit user agent built from the real browser version
 """
 import asyncio
-import sys
-from datetime import datetime, timezone
-
-sys.path.insert(0, ".")
+import re
 
 from playwright.async_api import async_playwright
 
-from getapplications_scraper import GetApplicationsPortal, process_council, BROWSER_ARGS
-from getapplications_councils import COUNCIL_DB_IDS, GETAPPLICATIONS_COUNCILS
-
-WEEKS_BACK = 2
-
-# Real base URLs, taken directly from the existing config — not
-# retyped/guessed.
-_BASE_URLS = dict(GETAPPLICATIONS_COUNCILS)
+COUNCILS = [
+    ("Hackney", "https://developmentandhousing.hackney.gov.uk"),
+    ("Liverpool", "https://lar.liverpool.gov.uk"),
+]
+WEEK = None  # set below
 
 
-async def run_test(label: str, council_names: list[str]):
-    print(f"\n{'=' * 70}")
-    print(f"TEST: {label}")
-    print(f"Councils: {council_names}")
-    print("=" * 70)
+def monday_str():
+    from datetime import date, timedelta
+    d = date.today()
+    d -= timedelta(days=d.weekday())
+    return d.strftime("%d-%m-%Y")
 
-    portals = [
-        GetApplicationsPortal(name, _BASE_URLS[name], COUNCIL_DB_IDS[name])
-        for name in council_names
-    ]
 
-    async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, args=BROWSER_ARGS)
-        print(f"Chromium launched fresh for this test: {browser.version}")
+UA_124 = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+          "Chrome/124.0.0.0 Safari/537.36")
 
-        sem = asyncio.Semaphore(1)  # matches real production CONCURRENCY=1
-        results = await asyncio.gather(
-            *[process_council(p, browser, sem, WEEKS_BACK, pending_recheck=None)
-              for p in portals],
-            return_exceptions=True,
-        )
 
-        await browser.close()
-
-    for name, result in zip(council_names, results):
-        if isinstance(result, Exception):
-            print(f"  {name}: ERROR — {result!r}")
-        else:
-            print(f"  {name}: saved {result}")
-
-    return results
+async def try_one(browser, label, base, ctx_opts):
+    ctx = await browser.new_context(**ctx_opts)
+    page = await ctx.new_page()
+    out = {"label": label}
+    try:
+        resp = await page.goto(f"{base}/planning/index.html?fa=getApplications", wait_until="domcontentloaded", timeout=45_000)
+        out["goto_status"] = resp.status if resp else None
+        try:
+            await page.wait_for_load_state("networkidle", timeout=15_000)
+        except Exception:
+            pass
+        out["title"] = (await page.title())[:80]
+        out["url"] = page.url
+        out["cookies"] = [c["name"] for c in await ctx.cookies()]
+        out["navigator_ua"] = await page.evaluate("navigator.userAgent")
+        out["webdriver"] = await page.evaluate("navigator.webdriver")
+        r = await page.evaluate("""async ({url, week}) => {
+            const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/x-www-form-urlencoded"},
+                body: `fa=getReceivedWeeklyList&week=${week}`, credentials: "same-origin"});
+            const t = await r.text();
+            return {status: r.status, len: t.length, head: t.slice(0, 160).replace(/\\s+/g, " ")};
+        }""", {"url": f"{base}/planning/index.html", "week": monday_str()})
+        out["fetch"] = r
+    except Exception as e:
+        out["error"] = str(e)[:200]
+    await ctx.close()
+    return out
 
 
 async def main():
-    print(f"[{datetime.now(timezone.utc).isoformat()}] getApplications isolation diagnostic\n")
-
-    await run_test(
-        "A — Liverpool + Warrington together (matches original known-good pair)",
-        ["Liverpool City Council", "Warrington Borough Council"],
-    )
-
-    await run_test(
-        "B — Warrington ALONE (rules out cross-domain session tainting)",
-        ["Warrington Borough Council"],
-    )
-
-    print(f"\n{'=' * 70}")
-    print("DIAGNOSTIC COMPLETE")
-    print("=" * 70)
-    print("\nInterpretation:")
-    print("  - If Warrington succeeds in BOTH tests: the 12-council run's")
-    print("    volume/cross-domain pattern is the real trigger — solution")
-    print("    is to split the council list into smaller batches/runs.")
-    print("  - If Warrington fails even alone (Test B): something has")
-    print("    genuinely changed at Warrington/the platform independent")
-    print("    of how many councils we visit — needs its own fresh recon.")
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+        ver = browser.version
+        print(f"Chromium {ver}\n")
+        major = ver.split(".")[0]
+        ua_real = UA_124.replace("Chrome/124.0.0.0", f"Chrome/{major}.0.0.0")
+        base_opts = {"viewport": {"width": 1280, "height": 900}, "locale": "en-GB", "ignore_https_errors": True}
+        variants = [
+            ("A current (UA Chrome/124)", {**base_opts, "user_agent": UA_124}),
+            ("B Playwright default UA", dict(base_opts)),
+            (f"C explicit UA Chrome/{major}", {**base_opts, "user_agent": ua_real}),
+        ]
+        for name, base in COUNCILS:
+            print(f"=== {name} ===")
+            for label, opts in variants:
+                res = await try_one(browser, label, base, opts)
+                print(res)
+                await asyncio.sleep(20)
+            print()
+        await browser.close()
 
 
-if __name__ == "__main__":
-    asyncio.run(main())
+asyncio.run(main())
