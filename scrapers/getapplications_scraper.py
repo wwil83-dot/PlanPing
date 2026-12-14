@@ -140,10 +140,19 @@ from urllib.parse import urlparse as _urlparse
 GA_PROXIES = [x.strip() for x in os.environ.get("GA_PROXY_URLS", "").split(",") if x.strip()]
 
 
+GA_BAD: set = set()   # proxy positions that were refused (HTTP 403/405) by these portals this run; skipped for later councils
+
+
+def _proxy_index(council_id: int, shift: int = 0) -> int:
+    n = len(GA_PROXIES)
+    good = [i for i in range(n) if i not in GA_BAD] or list(range(n))
+    return good[(council_id + shift) % len(good)]
+
+
 def _proxy_for(council_id: int, shift: int = 0):
     if not GA_PROXIES:
         return None
-    u = _urlparse(GA_PROXIES[(council_id + shift) % len(GA_PROXIES)])
+    u = _urlparse(GA_PROXIES[_proxy_index(council_id, shift)])
     d = {"server": f"{u.scheme or 'http'}://{u.hostname}:{u.port}"}
     if u.username:
         d["username"] = u.username
@@ -151,12 +160,13 @@ def _proxy_for(council_id: int, shift: int = 0):
     return d
 
 
-def _ctx_options(council_id: int) -> dict:
+def _ctx_options(council_id: int, shift: int = 0) -> dict:
     opts = dict(CONTEXT_OPTIONS)
-    px = _proxy_for(council_id)
+    px = _proxy_for(council_id, shift)
     if px:
         opts["proxy"] = px
     return opts
+
 
 # ---------------------------------------------------------------------------
 # Config
@@ -626,19 +636,49 @@ class GetApplicationsPortal:
         seen_ids: set[str] = set()
         self.vendor_error = False
 
-        context = await browser.new_context(**_ctx_options(self.db_council_id))
-        page = await context.new_page()
-
         search_page_url = f"{self.base_url}/planning/index.html?fa=getApplications"
-        try:
-            await page.goto(search_page_url, wait_until="domcontentloaded", timeout=45_000)
+        tries = min(4, len(GA_PROXIES)) if GA_PROXIES else 1
+        context = page = None
+        for shift in range(tries):
+            self.proxy_shift = shift
+            context = await browser.new_context(**_ctx_options(self.db_council_id, shift))
+            page = await context.new_page()
             try:
-                await page.wait_for_load_state("networkidle", timeout=15_000)
-            except PlaywrightTimeout:
-                pass
-        except Exception as e:
-            self._log(f"⚠ Could not load search page (WAF challenge may not be "
-                      f"solved, subsequent requests likely to fail): {e}")
+                await page.goto(search_page_url, wait_until="domcontentloaded", timeout=45_000)
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=15_000)
+                except PlaywrightTimeout:
+                    pass
+            except Exception as e:
+                self._log(f"⚠ Could not load search page (WAF challenge may not be "
+                          f"solved, subsequent requests likely to fail): {e}")
+            if not GA_PROXIES:
+                break
+            # a proxy address the portal refuses answers 403/405 even after the page loads: try the next proxy
+            probe = None
+            for _ in range(2):
+                try:
+                    probe = await page.evaluate(
+                        """async (url) => {
+                            const r = await fetch(url, {method: "POST",
+                                headers: {"Content-Type": "application/x-www-form-urlencoded"},
+                                body: "fa=getReceivedWeeklyList&week=" + new Date().toISOString().slice(0, 0),
+                                credentials: "same-origin"});
+                            return {status: r.status};
+                        }""",
+                        f"{self.base_url}/planning/index.html",
+                    )
+                    break
+                except Exception:
+                    await asyncio.sleep(4)
+            if probe and probe.get("status") not in (403, 405):
+                break
+            idx = _proxy_index(self.db_council_id, shift)
+            GA_BAD.add(idx)
+            self._log(f"⚠ proxy {idx} refused (HTTP {probe.get('status') if probe else 'no reply'})"
+                      + ("; trying the next proxy" if shift < tries - 1 else "; no more proxies to try"))
+            if shift < tries - 1:
+                await context.close()
 
         for i, monday in enumerate(_mondays_back(weeks_back)):
             if should_stop():
@@ -757,7 +797,7 @@ class GetApplicationsPortal:
     async def _recheck_pending_post(self, browser: Browser, pending: list[dict]) -> list[dict]:
         updates, labels = [], {}
         tried = ok = blocked = 0
-        context = await browser.new_context(**_ctx_options(self.db_council_id))
+        context = await browser.new_context(**_ctx_options(self.db_council_id, getattr(self, "proxy_shift", 0)))
         page = await context.new_page()
         try:
             await page.goto(f"{self.base_url}/planning/index.html?fa=getApplications", wait_until="domcontentloaded", timeout=45_000)
@@ -811,7 +851,7 @@ class GetApplicationsPortal:
         if self.council_name in POST_DETAIL_COUNCILS:
             return await self._recheck_pending_post(browser, pending)
         updates = []
-        context = await browser.new_context(**_ctx_options(self.db_council_id))
+        context = await browser.new_context(**_ctx_options(self.db_council_id, getattr(self, "proxy_shift", 0)))
         page = await context.new_page()
         for p in pending:
             if should_stop():
