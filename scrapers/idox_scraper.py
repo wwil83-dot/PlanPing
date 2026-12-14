@@ -1491,11 +1491,9 @@ class IdoxPortal:
             btn = page.locator(f"form:has({sel}) input[type='submit'], form:has({sel}) button[type='submit']").first
             await btn.click(timeout=15_000)
             try:
-                await page.wait_for_selector(
-                    "ul.searchresults, #searchResultsContainer, .searchresults, .no-results, #searchResultsForm, "
-                    ".messagebox, text=/no results|no applications|not found/i",
-                    timeout=45_000,
-                )
+                await page.locator(
+                    "ul.searchresults, #searchResultsContainer, .searchresults, .no-results, #searchResultsForm, .messagebox"
+                ).or_(page.get_by_text(re.compile(r"no results|no applications|not found", re.I))).first.wait_for(timeout=45_000)
             except PlaywrightTimeout:
                 # 2026-12-14 (Rushmoor): a week with nothing in it may show a results page with none of the usual markers.
                 # If we have left the form page, treat it as a valid (empty) week instead of a failure.
