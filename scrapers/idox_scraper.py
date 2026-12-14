@@ -1011,6 +1011,9 @@ class IdoxPortal:
                 if self._weekly_form_used:
                     # the form's dropdown makes last week safe to read as well (the weekNum URL parameter is not)
                     apps += await self._scrape_week(page, week_offset=1, budget_minutes=budget_minutes)
+                    # 2026-12-14: early in the week the current week is nearly empty, so two weeks is really only one; a third
+                    # keeps the 14-day window whole (Rushmoor saved 2 where its own list shows about 17 in 14 days)
+                    apps += await self._scrape_week(page, week_offset=2, budget_minutes=budget_minutes)
                 today_str = date.today().isoformat()
                 for app in apps:
                     if not app.get("submitted_date"):
