@@ -34,10 +34,23 @@ async def attempt(browser, label, proxy):
     try:
         resp = await page.goto(URL, wait_until="domcontentloaded", timeout=45_000)
         out["status"] = resp.status if resp else None
-        out["title"] = (await page.title())[:80]
-        out["selects"] = await page.evaluate(
-            "[...document.querySelectorAll('select')].map(s => (s.name||s.id) + ': ' + ((s.options[0]||{}).text||'') + ' (' + s.options.length + ' options)')")
-        out["body_start"] = (await page.evaluate("document.body ? document.body.innerText.slice(0, 120) : ''")).replace("\n", " ")
+        # the portal may show a short "Security Check" page first and then redirect: wait for it to settle
+        for _ in range(4):
+            try:
+                await page.wait_for_load_state("networkidle", timeout=20_000)
+            except Exception:
+                pass
+            await asyncio.sleep(6)
+            try:
+                out["title"] = (await page.title())[:80]
+                out["url"] = page.url
+                out["selects"] = await page.evaluate(
+                    "[...document.querySelectorAll('select')].map(s => (s.name||s.id) + ': ' + ((s.options[0]||{}).text||'') + ' (' + s.options.length + ' options)')")
+                out["body_start"] = (await page.evaluate("document.body ? document.body.innerText.slice(0, 120) : ''")).replace("\n", " ")
+                if out["selects"] or "security" not in out["title"].lower():
+                    break
+            except Exception as e:
+                out["note"] = str(e)[:80]
     except Exception as e:
         out["error"] = str(e)[:160]
     await ctx.close()
