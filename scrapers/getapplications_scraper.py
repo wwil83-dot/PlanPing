@@ -133,6 +133,31 @@ CONTEXT_OPTIONS = {
     "ignore_https_errors": True,
 }
 
+# 2026-12-14: since 2026-12-04 every one of these portals answers HTTP 403 to the runner's own address (a DigitalOcean datacentre
+# address) before any page loads. GA_PROXY_URLS (comma list of http://user:pass@host:port, the same Webshare proxies the Idox HTTP
+# scraper uses) sends the browser through a UK proxy instead. Each council sticks to one proxy (its id picks it). Unset = direct, as before.
+from urllib.parse import urlparse as _urlparse
+GA_PROXIES = [x.strip() for x in os.environ.get("GA_PROXY_URLS", "").split(",") if x.strip()]
+
+
+def _proxy_for(council_id: int, shift: int = 0):
+    if not GA_PROXIES:
+        return None
+    u = _urlparse(GA_PROXIES[(council_id + shift) % len(GA_PROXIES)])
+    d = {"server": f"{u.scheme or 'http'}://{u.hostname}:{u.port}"}
+    if u.username:
+        d["username"] = u.username
+        d["password"] = u.password or ""
+    return d
+
+
+def _ctx_options(council_id: int) -> dict:
+    opts = dict(CONTEXT_OPTIONS)
+    px = _proxy_for(council_id)
+    if px:
+        opts["proxy"] = px
+    return opts
+
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
@@ -601,7 +626,7 @@ class GetApplicationsPortal:
         seen_ids: set[str] = set()
         self.vendor_error = False
 
-        context = await browser.new_context(**CONTEXT_OPTIONS)
+        context = await browser.new_context(**_ctx_options(self.db_council_id))
         page = await context.new_page()
 
         search_page_url = f"{self.base_url}/planning/index.html?fa=getApplications"
@@ -732,7 +757,7 @@ class GetApplicationsPortal:
     async def _recheck_pending_post(self, browser: Browser, pending: list[dict]) -> list[dict]:
         updates, labels = [], {}
         tried = ok = blocked = 0
-        context = await browser.new_context(**CONTEXT_OPTIONS)
+        context = await browser.new_context(**_ctx_options(self.db_council_id))
         page = await context.new_page()
         try:
             await page.goto(f"{self.base_url}/planning/index.html?fa=getApplications", wait_until="domcontentloaded", timeout=45_000)
@@ -786,7 +811,7 @@ class GetApplicationsPortal:
         if self.council_name in POST_DETAIL_COUNCILS:
             return await self._recheck_pending_post(browser, pending)
         updates = []
-        context = await browser.new_context(**CONTEXT_OPTIONS)
+        context = await browser.new_context(**_ctx_options(self.db_council_id))
         page = await context.new_page()
         for p in pending:
             if should_stop():
@@ -1054,7 +1079,10 @@ async def main():
           f"UK runner too, for the separate IP-range block…\n")
 
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, args=BROWSER_ARGS)
+        _launch_kw = {"proxy": {"server": "per-context"}} if GA_PROXIES else {}
+        if GA_PROXIES:
+            print(f"Using {len(GA_PROXIES)} proxies (GA_PROXY_URLS); each council sticks to one.")
+        browser = await pw.chromium.launch(headless=True, args=BROWSER_ARGS, **_launch_kw)
         print(f"Chromium launched: {browser.version}\n")
 
         sem = asyncio.Semaphore(CONCURRENCY)

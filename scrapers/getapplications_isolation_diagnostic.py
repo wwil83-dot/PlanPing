@@ -12,7 +12,9 @@ what each way gets back, so we can see which (if any) is let through:
   C  an explicit user agent built from the real browser version
 """
 import asyncio
+import os
 import re
+from urllib.parse import urlparse
 
 from playwright.async_api import async_playwright
 
@@ -63,9 +65,21 @@ async def try_one(browser, label, base, ctx_opts):
     return out
 
 
+PROXIES = [x.strip() for x in os.environ.get("GA_PROXY_URLS", "").split(",") if x.strip()]
+
+
+def proxy_dict(i):
+    u = urlparse(PROXIES[i % len(PROXIES)])
+    d = {"server": f"http://{u.hostname}:{u.port}"}
+    if u.username:
+        d["username"], d["password"] = u.username, u.password or ""
+    return d
+
+
 async def main():
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+        browser = await pw.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"],
+                                           **({"proxy": {"server": "per-context"}} if PROXIES else {}))
         ver = browser.version
         print(f"Chromium {ver}\n")
         major = ver.split(".")[0]
@@ -76,6 +90,11 @@ async def main():
             ("B Playwright default UA", dict(base_opts)),
             (f"C explicit UA Chrome/{major}", {**base_opts, "user_agent": ua_real}),
         ]
+        if PROXIES:
+            print(f"{len(PROXIES)} proxies configured; testing the first 3 (settings A) on each council\n")
+            variants = [(f"P{i} via proxy {i}", {**base_opts, "user_agent": UA_124, "proxy": proxy_dict(i)}) for i in range(min(3, len(PROXIES)))] + variants[:1]
+        else:
+            print("GA_PROXY_URLS not set: direct tests only\n")
         for name, base in COUNCILS:
             print(f"=== {name} ===")
             for label, opts in variants:
