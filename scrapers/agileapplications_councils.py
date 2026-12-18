@@ -90,7 +90,7 @@ AGILE_COUNCILS = [
     ("Rugby Borough Council",              "rugby"),
     ("Dudley Metropolitan Borough Council", "dudley"),
     ("Peterborough City Council",           "peterborough"),
-    ("Pembrokeshire County Council",        "pembrokeshire"),
+    ("Pembrokeshire County Council",        "pembrokeshirecounty"),   # 2026-12-18: was "pembrokeshire" — the portal address changed around 10 Dec, the old one returns an empty page
     ("Slough Borough Council",              "slough"),
     # Optional third value = the portal's own web address, for councils that run this platform on their own domain.
     ("London Borough of Islington",         "islington"),
@@ -107,7 +107,7 @@ VALUES
   ('Rugby Borough Council','rugby-borough-council','agileapplications','england','https://planning.agileapplications.co.uk/rugby/search-applications','pending',true),
   ('Dudley Metropolitan Borough Council','dudley-metropolitan-borough-council','agileapplications','england','https://planning.agileapplications.co.uk/dudley/search-applications','pending',true),
   ('Peterborough City Council','peterborough-city-council','agileapplications','england','https://planning.agileapplications.co.uk/peterborough/search-applications','pending',true),
-  ('Pembrokeshire County Council','pembrokeshire-county-council','agileapplications','wales','https://planning.agileapplications.co.uk/pembrokeshire/search-applications','pending',true),
+  ('Pembrokeshire County Council','pembrokeshire-county-council','agileapplications','wales','https://planning.agileapplications.co.uk/pembrokeshirecounty/search-applications','pending',true),
   ('Slough Borough Council','slough-borough-council','agileapplications','england','https://planning.agileapplications.co.uk/slough/search-applications','pending',true)
 ON CONFLICT (name) DO UPDATE SET
   system = 'agileapplications',
