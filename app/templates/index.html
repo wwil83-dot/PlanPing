@@ -252,6 +252,8 @@
     'kensington and chelsea rlbc': 'kensington and chelsea',
     // ADDED 2026-11-10: ONS calls Durham "County Durham"; our "Durham County Council" normalises to "durham".
     'county durham': 'durham',
+    // ADDED 2026-12-18: the DB row is named "Camden LBC" (id 25, open-data feed, saved daily); ONS calls it "Camden". Without this it stays grey on the map.
+    'camden lbc': 'camden',
   };
 
   function normalizeCouncilName(raw) {
