@@ -1728,7 +1728,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && github.event.inputs.job == 'agileapplications_scraper') ||
       (github.event_name == 'schedule' && github.event.schedule == '7 8 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.job == 'group_0807_morning1')
     runs-on: [self-hosted, uk-runner]
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -1745,7 +1745,7 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
-          MAX_MINUTES: "15"
+          MAX_MINUTES: "25"
           CONCURRENCY: "1"
           DAYS_BACK: "14"
         run: cd scrapers && python agileapplications_scraper.py
