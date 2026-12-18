@@ -110,7 +110,7 @@ def _parse_uk_date(s: str) -> Optional[str]:
     return None
 
 
-def _build_url(council_slug: str, status: str, date_from: date, date_to: date) -> str:
+def _build_url(council_slug: str, status: str, date_from: date, date_to: date, base_url: str = BASE_URL) -> str:
     """Real, confirmed URL shape — status is 'registered' (received) or
     'determined' (decided); field names change accordingly, matching
     the real pattern found directly in the user's own research."""
@@ -126,7 +126,7 @@ def _build_url(council_slug: str, status: str, date_from: date, date_to: date) -
             f'"decisionDateFrom":"{date_from.isoformat()}T00:00:00+01:00",'
             f'"decisionDateTo":"{date_to.isoformat()}T23:59:59+01:00"}}'
         )
-    return f"{BASE_URL}/{council_slug}/search-applications/results?criteria={quote(criteria)}&page=1"
+    return f"{base_url.rstrip('/')}/{council_slug}/search-applications/results?criteria={quote(criteria)}&page=1"
 
 
 _ROW_PARSE_DIAGNOSED: set[str] = set()
@@ -300,7 +300,8 @@ async def geocode(postcodes: list[str]) -> dict:
 
 # ---------------------------------------------------------------------------
 class AgilePortal:
-    def __init__(self, council_name: str, council_slug: str, db_council_id: int):
+    def __init__(self, council_name: str, council_slug: str, db_council_id: int, base_url: str = BASE_URL):
+        self.base_url = base_url   # 2026-12-18: Redbridge and Richmond run this platform on their own domains
         self.council_name = council_name
         self.council_slug = council_slug
         self.db_council_id = db_council_id
@@ -311,7 +312,7 @@ class AgilePortal:
     async def scrape(self, browser: Browser, days_back: int) -> list[dict]:
         today = date.today()
         start = today - timedelta(days=days_back)
-        url = _build_url(self.council_slug, "registered", start, today)
+        url = _build_url(self.council_slug, "registered", start, today, self.base_url)
 
         context = await browser.new_context(**CONTEXT_OPTIONS)
         page = await context.new_page()
@@ -551,8 +552,8 @@ async def main():
 
         sem = asyncio.Semaphore(CONCURRENCY)
         portals = [
-            AgilePortal(name, council_slug, COUNCIL_DB_IDS[name])
-            for name, council_slug in AGILE_COUNCILS
+            AgilePortal(c[0], c[1], COUNCIL_DB_IDS[c[0]], c[2] if len(c) > 2 else BASE_URL)
+            for c in AGILE_COUNCILS
         ]
 
         await asyncio.gather(*[process_council(p, browser, sem) for p in portals])

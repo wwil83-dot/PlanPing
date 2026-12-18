@@ -75,6 +75,11 @@ COUNCIL_DB_IDS: dict[str, int | None] = {
     # accordingly below.
     "Pembrokeshire County Council":        545,
     "Slough Borough Council":              546,
+    # ADDED 2026-12-18 — three London boroughs on the same platform (confirmed from screenshots: Agile "Advanced detail search fields" pages).
+    # Existing DB rows; Islington 244, Redbridge 225 (was a manual link), Richmond 235 (last saved 28 July).
+    "London Borough of Islington":         244,
+    "London Borough of Redbridge":         225,
+    "London Borough of Richmond upon Thames": 235,
 }
 
 # (council_name, agileapplications council-slug)
@@ -87,6 +92,10 @@ AGILE_COUNCILS = [
     ("Peterborough City Council",           "peterborough"),
     ("Pembrokeshire County Council",        "pembrokeshire"),
     ("Slough Borough Council",              "slough"),
+    # Optional third value = the portal's own web address, for councils that run this platform on their own domain.
+    ("London Borough of Islington",         "islington"),
+    ("London Borough of Redbridge",         "redbridge", "https://planning.redbridge.gov.uk"),
+    ("London Borough of Richmond upon Thames", "richmond", "https://planning.richmond.gov.uk"),
 ]
 
 INSERT_SQL = """
