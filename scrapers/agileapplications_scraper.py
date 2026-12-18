@@ -178,7 +178,7 @@ def _parse_results_table(html: str, council_name: str) -> list[dict]:
 
     idx_ref = _col_index("reference")
     idx_proposal = _col_index("proposal")
-    idx_location = _col_index("location")
+    idx_location = _col_index("location", "address")   # 2026-12-18: Islington calls this column "address"
     idx_reg_date = _col_index("registration date")
     idx_decision = None
     idx_decision_date = None
@@ -328,7 +328,8 @@ class AgilePortal:
                                   # rendering to finish
 
         try:
-            for label in ["Accept", "Reject"]:
+            # 2026-12-18: also "Agree" / "Continue" — Pembrokeshire stopped returning results on 10 Dec (no results count on the page at all); a terms screen with a differently-worded button is the suspect
+            for label in ["Accept", "Agree", "Continue", "Reject"]:
                 btn = page.get_by_role("button", name=label, exact=False)
                 if await btn.count() > 0 and await btn.first.is_visible(timeout=1500):
                     await btn.first.click()
@@ -359,6 +360,13 @@ class AgilePortal:
         except Exception:
             body_text = ""
         count_match = re.search(r"(\d+)\s+of\s+(\d+)\s+results", body_text)
+        if count_match is None:
+            # 2026-12-18 diagnostic: every healthy council prints "N of N results". If it is missing, show what the page actually says and which buttons it has.
+            try:
+                _btns = await page.locator("button, a.btn, input[type=button], input[type=submit]").all_inner_texts()
+            except Exception:
+                _btns = []
+            self._log(f"NO RESULTS COUNT on the page. Body starts: {' '.join(body_text.split())[:500]!r}  Buttons: {[b.strip() for b in _btns if b.strip()][:12]!r}")
         if count_match:
             shown, total = count_match.groups()
             self._log(f"Real results count on page right now: {shown} of {total}")
