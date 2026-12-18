@@ -93,6 +93,9 @@ COUNCIL_DB_IDS: dict[str, int | None] = {
     "Great Yarmouth Borough Council":             305,
     # ADDED 2026-12-02 — Thanet moved from Idox (planning.thanet.gov.uk, empty since October) to the getApplications-format "Council Direct" portal. Existing DB row 254.
     "Thanet District Council":                    254,
+    # ADDED 2026-12-18 — Harrow and Merton: same getApplications-format portals (/planning/index.html?fa=getReceivedWeeklyList). Existing DB rows 239 and 233, never saved before.
+    "London Borough of Harrow":                   239,
+    "London Borough of Merton":                   233,
 }
 
 # (council_name_as_in_supabase_db, base_url — host only, no path)
@@ -118,6 +121,8 @@ GETAPPLICATIONS_COUNCILS = [
     ("Ceredigion County Council",             "https://ceredigion-online.tascomi.com"),
     ("Great Yarmouth Borough Council",        "https://plan-and-regulatory.great-yarmouth.gov.uk"),
     ("Thanet District Council",               "https://planningandbuildingcontrol.thanet.gov.uk"),
+    ("London Borough of Harrow",              "https://planningsearch.harrow.gov.uk"),
+    ("London Borough of Merton",               "https://rspandlp.merton.gov.uk"),
 ]
 
 
