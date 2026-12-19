@@ -352,7 +352,6 @@ COUNCILS_WITHOUT_DATE_DATA = {
     "Bridgend County Borough Council",
     "Dudley Metropolitan Borough Council",
     "Fylde Council",
-    "Hartlepool Borough Council",
     "Herefordshire Council",
     "Kirklees Council",
     "London Borough of Havering",
