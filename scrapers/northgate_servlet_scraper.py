@@ -341,12 +341,35 @@ class SiteUnreachable(SearchFailed):
     """The search page itself will not load: the whole site is down, so do not retry or split."""
 
 
+class FormMissing(SearchFailed):
+    """The page loaded but has no date fields (changed form, block page, maintenance page). Splitting or retrying many times cannot fix it."""
+
+
+# councils still waiting for their turn (set in main): each council gets a share of what is left of the time budget
+STATE = {"left": 0}
+
+
 class NorthgateServletPortal:
     def __init__(self, council_name: str, base_url: str, date_field: str, db_council_id: int):
         self.council_name = council_name
         self.base_url = base_url.rstrip("/")
         self.date_field = date_field  # "ReceivedDate" or "ValidDate"
         self.db_council_id = db_council_id
+        self.deadline = None      # set per run by process_council: this council's share of the time budget
+        self.was_down = False
+
+    def _over_budget(self) -> bool:
+        return should_stop() or (self.deadline is not None and time.monotonic() >= self.deadline)
+
+    async def _describe_page(self, page) -> str:
+        """What the page actually looks like when the date fields are not there (shown in the log)."""
+        try:
+            title = (await page.title())[:80]
+            names = await page.eval_on_selector_all("input", "els => els.map(e => e.name).filter(n => n).slice(0, 14)")
+            body = (await page.locator("body").inner_text())[:160].replace("\n", " ")
+            return f"Page: url={page.url[:90]} title={title!r} inputs={names} body={body!r}"
+        except Exception as e:
+            return f"(could not describe the page: {e})"
 
     def _log(self, msg: str) -> None:
         print(f"    [{self.council_name}] {msg}")
@@ -407,8 +430,9 @@ class NorthgateServletPortal:
         ok_from = await self._fill_date_field(page, f"{self.date_field}From", date_from_str)
         ok_to = await self._fill_date_field(page, f"{self.date_field}To", date_to_str)
         if not (ok_from and ok_to):
+            diag = await self._describe_page(page)
             await context.close()
-            raise SearchFailed(f"could not fill both {self.date_field} fields (search page did not load properly)")
+            raise FormMissing(f"could not fill both {self.date_field} fields (search form not found). {diag}")
 
         try:
             btn = page.get_by_role("button", name=re.compile(r"^search$", re.I))
@@ -451,9 +475,10 @@ class NorthgateServletPortal:
         found: dict[str, dict] = {}
         failed: list[date] = []
         down: list[bool] = []
+        form_missing = [0]
 
         async def collect(start: date, end: date):
-            if should_stop():
+            if self._over_budget():
                 self._log("⚠ Time budget reached while splitting the search, stopping")
                 return
             if down:
@@ -467,6 +492,14 @@ class NorthgateServletPortal:
                     self._log(f"⚠ {e}: site looks down, skipping this council for this run")
                     down.append(True)
                     return
+                except FormMissing as e:
+                    form_missing[0] += 1
+                    self._log(f"⚠ {start}..{end}: {e} (try {form_missing[0]} of 2)")
+                    if form_missing[0] >= 2:
+                        self._log("⚠ search form missing twice: the page has changed or is blocking us, skipping this council for this run")
+                        down.append(True)
+                        return
+                    await asyncio.sleep(5)
                 except SearchFailed as e:
                     self._log(f"⚠ {start}..{end}: {e} (try {attempt + 1} of 3)")
                     await asyncio.sleep(10 * (attempt + 1))
@@ -498,6 +531,7 @@ class NorthgateServletPortal:
             self._log(f"⚠ {len(failed)} day(s) could not be searched and are missing from this run: "
                       f"{', '.join(d.isoformat() for d in sorted(failed))}")
         if down:
+            self.was_down = True
             return []
         self._log(f"Search finished: {len(found)} applications, {sum(1 for a in found.values() if a.get('submitted_date'))} dated")
         return list(found.values())
@@ -515,7 +549,7 @@ class NorthgateServletPortal:
         page = await context.new_page()
         updates = []
         for p in pending:
-            if should_stop():
+            if self._over_budget():
                 self._log(f"⚠ Time budget reached mid-recheck, stopping")
                 break
             url = p.get("council_url")
@@ -564,6 +598,14 @@ async def process_council(portal: NorthgateServletPortal, browser: Browser,
                   f"({elapsed_minutes():.1f} min elapsed)")
             return
 
+        # each council gets at most 60% of what is left, so one broken portal cannot starve the others
+        left = max(1, STATE["left"])
+        STATE["left"] -= 1
+        remaining = max(2.0, MAX_MINUTES - 2 - elapsed_minutes())
+        share = remaining if left <= 1 else remaining * 0.6
+        portal.deadline = time.monotonic() + share * 60
+        print(f"    [{portal.council_name}] time share {share:.1f} min ({remaining:.1f} min left in the budget)")
+
         try:
             raw_apps = await portal.scrape(browser, DAYS_BACK)
         except Exception as e:
@@ -571,7 +613,7 @@ async def process_council(portal: NorthgateServletPortal, browser: Browser,
             return
 
         recheck_updates = []
-        if pending_recheck:
+        if pending_recheck and not portal.was_down:
             try:
                 recheck_updates = await portal.recheck_pending(browser, pending_recheck)
             except Exception as e:
@@ -696,6 +738,7 @@ async def main():
             for name, base_url, date_field in NORTHGATE_SERVLET_COUNCILS
         ]
 
+        STATE["left"] = len(portals)
         await asyncio.gather(*[
             process_council(p, browser, sem, pending_recheck=pending_by_council.get(p.db_council_id))
             for p in portals
