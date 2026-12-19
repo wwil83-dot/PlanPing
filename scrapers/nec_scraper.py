@@ -371,6 +371,8 @@ def _birmingham_status(status: str, decision_type: str) -> str:
     if dt:
         if "refus" in dt:
             return "refused"
+        if "withdraw" in dt:
+            return "withdrawn"              # e.g. Hartlepool 'Withdrawn Application'
         if any(x in dt for x in ("approv", "no prior approval", "not required", "permission not required",
                                  "grant", "no objection", "certificate issued", "consent")):
             return "approved"
