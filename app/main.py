@@ -1447,8 +1447,7 @@ async def robots():
     blocked = ["AhrefsBot", "SemrushBot", "Bytespider", "PetalBot", "MJ12bot", "DotBot",
                "meta-externalagent", "Amazonbot", "CCBot"]
     parts = [f"User-agent: {b}\nDisallow: /\n" for b in blocked]
-    parts.append(
-        "User-agent: *\n"
+    rules = (
         "Allow: /\n"
         "Disallow: /search\n"
         "Disallow: /bulk-search\n"
@@ -1458,8 +1457,11 @@ async def robots():
         "Disallow: /api/\n"
         "Disallow: /confirm/\n"
         "Disallow: /unsubscribe/\n"
-        f"Sitemap: {SITE_BASE_URL}/sitemap.xml\n"
     )
+    # 2026-12-19: Bing was ~44% of all requests (about 2 a second on /application/ pages). Crawl-delay asks it to slow down a
+    # touch. A named group replaces the "*" group for that bot, so the same rules are repeated for it.
+    parts.append("User-agent: bingbot\nCrawl-delay: 2\n" + rules)
+    parts.append("User-agent: *\n" + rules + f"Sitemap: {SITE_BASE_URL}/sitemap.xml\n")
     content = "\n".join(parts)
     return PlainTextResponse(content=content, media_type="text/plain")
 
