@@ -55,14 +55,13 @@ session history:
 """
 
 COUNCIL_DB_IDS: dict[str, int | None] = {
-    "Hartlepool Borough Council":                481,
+    # Hartlepool (481) removed 2026-12-19: it moved to the NEC portal and is now scraped by nec_scraper.py
     "High Peak Borough Council":                 482,
     "Staffordshire Moorlands District Council":  483,
 }
 
 # (council_name, base_url — host only, no path, date_field prefix)
 NORTHGATE_SERVLET_COUNCILS = [
-    ("Hartlepool Borough Council",               "https://planning.hartlepool.gov.uk",    "ValidDate"),
     ("High Peak Borough Council",                "http://planning.highpeak.gov.uk",       "ReceivedDate"),
     ("Staffordshire Moorlands District Council", "http://publicaccess.staffsmoorlands.gov.uk", "ReceivedDate"),
 ]
