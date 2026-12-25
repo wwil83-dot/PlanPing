@@ -416,8 +416,16 @@ async def main():
         print(f"    ℹ application types ({len(types)}): "
               + "; ".join(f"{k}={v}" for k, v in sorted(types.items())))
         await asyncio.sleep(1)
-        valid = await sweep(client, "valid", d_from, today, decisions, types)
-        decided = await sweep(client, "decided", d_from, today, decisions, types)
+        try:
+            valid = await sweep(client, "valid", d_from, today, decisions, types)
+            decided = await sweep(client, "decided", d_from, today, decisions, types)
+        except RuntimeError as e:
+            # 2026-12-25: gtest.lewes-eastbourne.gov.uk timed out on every request (24 and 25 Dec). That is the council's server, not a scraper bug,
+            # and the 14-day window refills whatever was missed, so report it as information instead of a red run.
+            if "unavailable" in str(e):
+                print("    ℹ council API unavailable (every request timed out): nothing saved this run; it is retried at the next run and the 14-day window refills the gap")
+                return
+            raise
 
     apps = merge(valid, decided)
     only_decided = sum(1 for r in decided if r not in valid)
