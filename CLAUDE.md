@@ -50,5 +50,5 @@ Harrow 239, Merton 233, Islington 244, Redbridge 225, Richmond upon Thames 235, 
 `app/main.py` has a bandwidth middleware: blocked user agents, an `EXTRA_BLOCKED_IPS` Render env var (exact IPs or prefixes ending in a dot), a per-IP rate limit, and a `robots.txt` with a Bing crawl-delay. These are website files and Render settings: report bandwidth problems, do not change them.
 
 ## File and style conventions
-- Some files use Windows line endings (CRLF), for example `app/templates/index.html` and `scrapers/northgate_servlet_*`. Preserve the existing line endings; a whole-file diff means you rewrote them.
+- Some files use Windows line endings (CRLF), for example `app/main.py`, `app/templates/index.html` and `scrapers/northgate_servlet_scraper.py` (check with `grep -c $'\r' file`). Preserve the existing line endings; a whole-file diff means you rewrote them.
 - The owner prefers short plain-English reports, one change at a time, and a log back to confirm it worked.
