@@ -840,7 +840,7 @@ CONTEXT_OPTIONS = {
 # 2026-12-14: some portals drop or refuse connections from the runner's datacentre address (Rushmoor: HTTP 403 direct, but all four
 # UK proxies load the real form after a short "Security Check" page). Councils listed in PROXY_COUNCILS go through the UK proxies in
 # IDOX_PROXY_URLS (comma list of http://user:pass@host:port; the same Webshare proxies the HTTP scraper uses). Unset = direct.
-PROXY_COUNCILS = {299, 263}   # 299 Rushmoor (tested), 263 North Somerset (502 / timeouts from the runner; same weekly list works in a browser)
+PROXY_COUNCILS = {299, 263, 383, 384}   # 299 Rushmoor (tested), 263 North Somerset (502 / timeouts from the runner; same weekly list works in a browser), 383 Broadland + 384 South Norfolk (shared portal behind a Cloudflare "Just a moment" check from the runner since ~21 Dec 2026)
 IDOX_PROXIES = [x.strip() for x in os.environ.get("IDOX_PROXY_URLS", "").split(",") if x.strip()]
 PROXY_BROWSER = None   # a second browser started in per-context proxy mode (a browser in that mode cannot make direct connections)
 
