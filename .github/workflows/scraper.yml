@@ -260,6 +260,7 @@ jobs:
           DAYS_BACK: "14"
           CONCURRENCY: "2"
           REQUEST_DELAY_SECONDS: "0"
+          IDOX_PROXY_URLS: ${{ secrets.PROBE_PROXY_URLS }},${{ secrets.PROBE_PROXY_URLS_2 }}
         run: cd scrapers && python idox_scraper.py "--only=Broadland District Council,South Norfolk Council,West Oxfordshire District Council,Chesterfield Borough Council,East Cambridgeshire District Council,South Cambridgeshire District Council,South Ribble Borough Council,Pendle Borough Council,Chorley Borough Council"
 
   scrape_idox_e3:
