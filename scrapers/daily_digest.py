@@ -4,7 +4,7 @@ PlanFind - daily coverage digest (2026-12-20).
 
 Emails ONE short summary every day, whether or not anything is wrong, so a missing email itself means the digest broke.
 Uses the same rules as the coverage map on the site: a covered council is Live if it saved data within 2 days,
-Delayed (amber) after 3 days, Offline (red) after 10. Lists the amber and red councils with how many days since their
+Delayed (amber) after 4 days, Offline (red) after 10. Lists the amber and red councils with how many days since their
 last save, longest first, and says how many councils saved something in the last 24 hours.
 
 Needs SUPABASE_URL, SUPABASE_KEY, RESEND_API_KEY, FROM_EMAIL, ADMIN_EMAIL (the same secrets council_health already uses).
@@ -25,7 +25,7 @@ FROM_EMAIL = os.environ.get("FROM_EMAIL", "")
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "")
 DRY_RUN = os.environ.get("DRY_RUN", "0") == "1"
 
-DELAYED_DAYS = 3     # same numbers as app/main.py
+DELAYED_DAYS = 4     # the map uses 3, but the 3-day getapplications councils would show amber on every off-day, so the email waits one more day (2026-12-28)
 OFFLINE_DAYS = 10
 MAX_LISTED = 40      # per colour, so a bad day does not produce a huge email
 
@@ -96,12 +96,12 @@ def build_email(s: dict, today: date) -> tuple[str, str]:
         '<div style="font-family:Arial,sans-serif;max-width:640px;font-size:14px">',
         f"<h2 style='margin-bottom:4px'>PlanFind coverage, {today.strftime('%A %-d %B')}</h2>",
         f"<p><b>{s['saved_24h']} of {s['total']}</b> covered councils saved data in the last 24 hours. "
-        f"{len(s['live'])} live, {len(s['amber'])} amber (3+ days), {len(s['red'])} red (10+ days).</p>",
+        f"{len(s['live'])} live, {len(s['amber'])} amber (4+ days), {len(s['red'])} red (10+ days).</p>",
     ]
     if s["red"]:
         parts.append(f"<h3 style='color:#b3261e'>Red: no data for 10+ days</h3><table>{_rows(s['red'])}</table>")
     if s["amber"]:
-        parts.append(f"<h3 style='color:#b26a00'>Amber: no data for 3 to 9 days</h3><table>{_rows(s['amber'])}</table>")
+        parts.append(f"<h3 style='color:#b26a00'>Amber: no data for 4 to 9 days</h3><table>{_rows(s['amber'])}</table>")
     if not s["red"] and not s["amber"]:
         parts.append("<p>Everything is live.</p>")
     parts.append("<p style='color:#777;font-size:12px'>Sent by the daily_digest job on GitHub Actions. "
