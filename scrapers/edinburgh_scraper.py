@@ -120,9 +120,16 @@ async def fetch_weekly_layers(client: httpx.AsyncClient) -> list[dict]:
         layer_url = layer.get("url", "")
         if not layer_url:
             continue  # real, confirmed: some layers (e.g. "Conservation Areas") have no url
-        if title.startswith("Applications ") or title.startswith("Decisions "):
+        # 2026-12-29: the council switched to lower-case titles ("applications 21 December 2026"), which matched nothing.
+        low = title.strip().lower()
+        if low.startswith("applications ") or low.startswith("decisions "):
             matching.append({"title": title, "url": layer_url,
-                              "kind": "applications" if title.startswith("Applications") else "decisions"})
+                              "kind": "applications" if low.startswith("applications") else "decisions"})
+
+    if not matching:
+        # Fail loudly: a renamed layer must show as a red run, not a quiet "no results".
+        titles = [l.get("title") for l in layers]
+        raise RuntimeError(f"No applications/decisions layers in the web map. Layer titles: {titles}")
 
     return matching
 
