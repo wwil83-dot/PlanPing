@@ -1,0 +1,51 @@
+# Checks every pull request before it is merged. It only reads the code: nothing is run against councils or the database,
+# and no secrets are used.
+name: PR check
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pyyaml ruff
+      - name: Python compiles
+        run: python -m compileall -q scrapers app
+      - name: Workflow files are valid YAML
+        run: python -c "import glob,yaml; [yaml.safe_load(open(f, encoding='utf-8')) for f in glob.glob('.github/workflows/*.yml')]"
+      - name: Changed files (undefined names, line endings, agent limits)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          python - <<'PY'
+          import os, subprocess, sys
+          base = os.environ["BASE"]
+          git = lambda *a: subprocess.run(["git", *a], capture_output=True)
+          changed = git("diff", "--name-only", "--no-renames", f"{base}...HEAD").stdout.decode().split("\n")
+          problems = []
+          for f in filter(None, changed):
+              old = git("show", f"{base}:{f}")
+              existed = old.returncode == 0
+              if os.environ["HEAD_REF"].startswith("claude/"):
+                  if not f.startswith(("scrapers/", ".github/workflows/")):
+                      problems.append(f"{f}: agents may only change scrapers/ and .github/workflows/")
+                  if f == ".github/workflows/pr-check.yml" and existed:
+                      problems.append(f"{f}: agents may not change this check")
+              if existed and os.path.exists(f) and b"\r\n" in old.stdout and b"\r\n" not in open(f, "rb").read():
+                  problems.append(f"{f}: Windows line endings (CRLF) were lost")
+          py = [f for f in changed if f.endswith(".py") and os.path.exists(f)]
+          if py and subprocess.run(["ruff", "check", "--isolated", "--select", "E9,F63,F7,F82", *py]).returncode:
+              problems.append("ruff found a syntax error or undefined name (see above)")
+          print("\n".join(problems) or "All checks passed")
+          sys.exit(1 if problems else 0)
+          PY
