@@ -286,7 +286,20 @@ async def main():
 
     async with httpx.AsyncClient(timeout=60, follow_redirects=True,
                                  headers={"User-Agent": UA, "Accept": "text/html,*/*;q=0.8"}) as client:
-        received = await sweep(client, "received", d_from - timedelta(days=LAG_DAYS), today)
+        # 2026-12-29: the portal sometimes answers HTTP 429 (too many requests). Wait 5 minutes and try once more;
+        # if it still refuses, report it as information. The daily digest flags it if nothing saves for 4 days.
+        for attempt in (1, 2):
+            try:
+                received = await sweep(client, "received", d_from - timedelta(days=LAG_DAYS), today)
+                break
+            except RuntimeError as e:
+                if "HTTP 429" not in str(e):
+                    raise
+                if attempt == 2:
+                    print("    ℹ Dorset portal still rate-limiting (HTTP 429): nothing saved this run")
+                    return
+                print("    ℹ Dorset portal rate-limited us (HTTP 429): waiting 5 minutes, then one more try")
+                await asyncio.sleep(300)
         decided = {}  # the decision-date search is useless on this register (0 rows a week); see pending_to_recheck
         refs = list(received)
         print(f"    ℹ received list {len(received)}, unique {len(refs)}")
