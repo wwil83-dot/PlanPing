@@ -218,24 +218,49 @@ async def search_window(client: httpx.AsyncClient, kind: str, a: date, b: date) 
             break
         rows += new
         cur += 1
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(2)
     return rows
+
+
+# 2026-12-29: the portal answers HTTP 429 (too many requests) partway through a run. We go slower, pause once per
+# refusal, and keep whatever was collected instead of throwing it away.
+LIMITED = {"hit": False}
+COOL_OFF = 300
+
+
+async def patient(make_call):
+    """Run make_call(); on HTTP 429 wait and try that one step again. A second 429 is raised to the caller."""
+    try:
+        return await make_call()
+    except RuntimeError as e:
+        if "HTTP 429" not in str(e):
+            raise
+        print(f"    ℹ Dorset portal rate-limited us (HTTP 429): waiting {COOL_OFF // 60} minutes, then retrying this step")
+        await asyncio.sleep(COOL_OFF)
+        return await make_call()
 
 
 async def sweep(client, kind: str, d_from: date, d_to: date) -> dict:
     out: dict = {}
-    start = d_from
-    while start <= d_to:
+    end = d_to  # newest week first, so a cut-off run still has the latest applications
+    while end >= d_from:
         if minutes() > MAX_MINUTES:
-            print(f"    ⚠ MAX_MINUTES reached in the {kind} sweep at {start:%d/%m/%Y}")
+            print(f"    ⚠ MAX_MINUTES reached in the {kind} sweep at {end:%d/%m/%Y}")
             break
-        end = min(start + timedelta(days=SLICE_DAYS - 1), d_to)
-        rows = await search_window(client, kind, start, end)
+        start = max(end - timedelta(days=SLICE_DAYS - 1), d_from)
+        try:
+            rows = await patient(lambda: search_window(client, kind, start, end))
+        except RuntimeError as e:
+            if "HTTP 429" not in str(e):
+                raise
+            LIMITED["hit"] = True
+            print(f"    ℹ still rate-limited: keeping {len(out)} rows, stopping the sweep at {end:%d/%m/%Y}")
+            break
         for row in rows:
             out[row["reference"]] = row
         print(f"    ℹ {kind} {start:%d/%m/%Y}-{end:%d/%m/%Y}: {len(rows)} rows, {len(out)} total")
-        start = end + timedelta(days=1)
-        await asyncio.sleep(1)
+        end = start - timedelta(days=1)
+        await asyncio.sleep(10)
     return out
 
 
@@ -286,20 +311,7 @@ async def main():
 
     async with httpx.AsyncClient(timeout=60, follow_redirects=True,
                                  headers={"User-Agent": UA, "Accept": "text/html,*/*;q=0.8"}) as client:
-        # 2026-12-29: the portal sometimes answers HTTP 429 (too many requests). Wait 5 minutes and try once more;
-        # if it still refuses, report it as information. The daily digest flags it if nothing saves for 4 days.
-        for attempt in (1, 2):
-            try:
-                received = await sweep(client, "received", d_from - timedelta(days=LAG_DAYS), today)
-                break
-            except RuntimeError as e:
-                if "HTTP 429" not in str(e):
-                    raise
-                if attempt == 2:
-                    print("    ℹ Dorset portal still rate-limiting (HTTP 429): nothing saved this run")
-                    return
-                print("    ℹ Dorset portal rate-limited us (HTTP 429): waiting 5 minutes, then one more try")
-                await asyncio.sleep(300)
+        received = await sweep(client, "received", d_from - timedelta(days=LAG_DAYS), today)
         decided = {}  # the decision-date search is useless on this register (0 rows a week); see pending_to_recheck
         refs = list(received)
         print(f"    ℹ received list {len(received)}, unique {len(refs)}")
@@ -313,9 +325,13 @@ async def main():
             row = decided.get(ref) or received.get(ref)
             url = urljoin(BASE + "/", row["href"])
             try:
-                r = await N._req(client, "GET", url)
+                r = await patient(lambda: N._req(client, "GET", url))
                 det = parse_detail(BeautifulSoup(r.text, "html.parser").get_text(" "))
             except Exception as e:
+                if "HTTP 429" in str(e):
+                    LIMITED["hit"] = True
+                    print(f"    ℹ still rate-limited after {n - 1} of {len(refs)} detail pages; saving what we have")
+                    break
                 failed += 1
                 print(f"    ⚠ detail {ref} failed: {e}")
                 continue
@@ -335,7 +351,7 @@ async def main():
 
         # older applications still 'pending' in our database: re-read their detail page for a decision
         updates, recheck_combo = [], Counter()
-        if cid and not timed_out:
+        if cid and not timed_out and not LIMITED["hit"]:
             todo = await pending_to_recheck(cid, d_from - timedelta(days=LAG_DAYS), today - timedelta(days=RECHECK_DAYS))
             print(f"    ℹ rechecking {len(todo)} older pending applications")
             for n, row in enumerate(todo, 1):
@@ -346,6 +362,9 @@ async def main():
                     r = await N._req(client, "GET", row["council_url"])
                     det = parse_detail(BeautifulSoup(r.text, "html.parser").get_text(" "))
                 except Exception as e:
+                    if "HTTP 429" in str(e):
+                        print(f"    ℹ rate-limited: stopping rechecks after {n - 1} of {len(todo)}")
+                        break
                     failed += 1
                     print(f"    ⚠ recheck {row['reference']} failed: {e}")
                     continue
@@ -374,6 +393,9 @@ async def main():
         for a in apps[:6]:
             print("   ", {k: v for k, v in a.items() if not k.startswith("_")})
         print("\nDRY_RUN: nothing written.")
+        return
+    if not apps and LIMITED["hit"]:
+        print("    ℹ rate-limited before anything could be read: nothing saved this run")
         return
     if not apps:
         print("    ✗ nothing found - not saving")
